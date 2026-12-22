@@ -2,7 +2,7 @@ import {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {HashRouter, Link, Navigate, Route, Routes, useNavigate} from 'react-router-dom';
 import {api, Header, Notice, post, Shell, SiteFrame, useWorkspace, WorkspaceProvider} from './workspace';
-import {Book, NewBook} from './books';
+import {Book, NewBook, RecentlyDeleted} from './books';
 import {Organizations} from './organizations';
 import {AlbumLibrary, NewAlbum, PhotoBook} from './albums';
 import './styles.css';
@@ -105,7 +105,7 @@ function Library({section}) {
     ? books.map(book => <BookTile key={book.id} book={book} />)
     : <p className="panel muted">No books here yet.</p>;
   if (section === 'books') return <>
-    <Header title={title}>{intro}</Header>
+    <Header title={title} action={<Link className="button outline" to="/trash">Recently deleted</Link>}>{intro}</Header>
     <div className="library-shelves">
       <section>
         <div className="library-subheading"><h2>Envelope books</h2>
@@ -132,6 +132,7 @@ createRoot(document.getElementById('root')).render(
       <Route element={<Shell />}>
         {Object.keys(lists).map(key => <Route key={key} path={'/' + key} element={<Library section={key} />} />)}
         <Route path="/organizations" element={<Organizations />} />
+        <Route path="/trash" element={<RecentlyDeleted />} />
         <Route path="/new-book" element={<NewBook />} />
         <Route path="/book/:id" element={<Book />} />
         <Route path="/new-album" element={<NewAlbum />} />

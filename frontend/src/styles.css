@@ -35,6 +35,10 @@ button, .button { cursor: pointer; display: inline-flex; align-items: center; ju
 button:hover:not(:disabled), .button:hover { background: var(--dark-green); }
 .outline { background: var(--paper); color: var(--dark-green); border-color: var(--line); }
 .outline:hover:not(:disabled), .button.outline:hover, .outline[aria-pressed="true"] { background: #e8ecdf; }
+button.danger.outline { color: #7c3428; border-color: #ddc0b7; }
+button.danger.outline:hover:not(:disabled) { background: #f7ebe7; }
+button.danger:not(.outline) { background: #7c3428; border-color: #7c3428; }
+button.danger:not(.outline):hover:not(:disabled) { background: #61271e; }
 button:disabled { cursor: default; opacity: .55; }
 .text-button { min-height: 0; padding: 0; border: 0; color: var(--dark-green); background: none; text-decoration: underline; text-underline-offset: .18em; }
 .text-button:hover:not(:disabled) { color: #71482f; background: none; }
@@ -80,10 +84,21 @@ legend { font-size: .94rem; font-weight: 600; margin-bottom: 8px; }
 .book-links li { margin: 4px 0; }
 .back { display: inline-block; margin-bottom: 16px; }
 .book-page { max-width: 920px; margin: 0 auto; }
+.book-tools { display: grid; gap: 12px; margin: -8px 0 24px; }
+.book-tools form { max-width: 620px; }
 .draft-tools .notice { grid-column: 1 / -1; }
 .envelopes { display: grid; gap: 12px; margin-top: 26px; }
 .envelope-header { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
 .envelope-header p { font-size: .88rem; margin-top: 3px; }
+.envelope-edit { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.confirm-dialog { width: min(500px, calc(100% - 28px)); padding: 24px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: inherit; }
+.confirm-dialog::backdrop { background: #211e1bd9; }
+.confirm-dialog h2 { margin-bottom: 14px; }
+.confirm-dialog p + p { margin-top: 10px; }
+.confirm-dialog .row { justify-content: flex-end; margin-top: 20px; }
+.recently-deleted { display: grid; gap: 12px; margin-top: 24px; }
+.deleted-item { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.deleted-item p { margin-top: 4px; }
 .envelope-content { display: grid; justify-items: start; gap: 14px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
 .note { width: 100%; display: grid; gap: 8px; padding: 14px; border-radius: 6px; background: #f4f0e7; }
 .note h4 { display: flex; align-items: center; gap: 8px; }

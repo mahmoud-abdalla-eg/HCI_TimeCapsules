@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useId, useRef, useState} from 'react';
 import {Link, useNavigate, useParams, useSearchParams} from 'react-router-dom';
 import {api, Header, Notice, post, useWorkspace} from './workspace';
 import {MessageForm} from './MessageForm';
@@ -54,6 +54,137 @@ export function NewBook() {
   </div>;
 }
 
+export function RecentlyDeleted() {
+  const {refresh} = useWorkspace();
+  const [result, setResult] = useState({});
+  const [revision, setRevision] = useState(0);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    api('/trash', {signal:controller.signal}).then(data => setResult({revision,data})).catch(problem => {
+      if (problem.name !== 'AbortError') setResult({revision,error:problem.message});
+    });
+    return () => controller.abort();
+  }, [revision]);
+  async function restore(key, endpoint) {
+    setBusy(key);
+    setError('');
+    try {
+      await post(endpoint, {});
+      setRevision(value => value + 1);
+      refresh().catch(() => {});
+    } catch (problem) {setError(problem.message);}
+    finally {setBusy('');}
+  }
+  const data = result.revision === revision ? result.data : null;
+  const deletedBooks = data?.books || [];
+  const deletedEnvelopes = data?.envelopes || [];
+  return <div>
+    <Link className="back" to="/books">← My books</Link>
+    <Header title="Recently deleted">Books and envelopes you deleted can be restored here.</Header>
+    <Notice>{error || (result.revision === revision ? result.error : '')}</Notice>
+    {result.revision !== revision && !error && <p role="status">Loading deleted items…</p>}
+    {result.revision === revision && !result.error && !deletedBooks.length && !deletedEnvelopes.length &&
+      <p className="panel muted">Nothing has been deleted yet.</p>}
+    {!!deletedBooks.length && <section className="recently-deleted">
+      <h2>Books</h2>
+      <div className="library-stack">{deletedBooks.map(item => {
+        const key = 'book-' + item.id;
+        return <article className="panel deleted-item" key={key}>
+          <div><h3>{item.title}</h3><p className="muted">Deleted {new Date(item.deletedAt).toLocaleDateString()}</p></div>
+          <button type="button" className="outline" disabled={!!busy} onClick={() => restore(key,'/trash/books/' + item.id + '/restore')}>
+            {busy === key ? 'Restoring…' : 'Restore'}
+          </button>
+        </article>;
+      })}</div>
+    </section>}
+    {!!deletedEnvelopes.length && <section className="recently-deleted">
+      <h2>Envelopes</h2>
+      <div className="library-stack">{deletedEnvelopes.map(item => {
+        const key = 'envelope-' + item.bookId + '-' + item.id;
+        return <article className="panel deleted-item" key={key}>
+          <div><h3>{item.title}</h3><p className="muted">In {item.bookTitle} · Deleted {new Date(item.deletedAt).toLocaleDateString()}</p></div>
+          <button type="button" className="outline" disabled={!!busy} onClick={() => restore(key,
+            '/trash/books/' + item.bookId + '/envelopes/' + item.id + '/restore')}>
+            {busy === key ? 'Restoring…' : 'Restore'}
+          </button>
+        </article>;
+      })}</div>
+    </section>}
+  </div>;
+}
+
+function DeleteAction({itemName, description, endpoint, onDeleted}) {
+  const dialog = useRef(null);
+  const headingId = 'delete-heading-' + useId();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function remove() {
+    setBusy(true);
+    setError('');
+    try {
+      await api(endpoint, {method:'DELETE'});
+      dialog.current.close();
+      await onDeleted();
+    } catch (problem) {setError(problem.message);}
+    finally {setBusy(false);}
+  }
+  return <>
+    <button type="button" className="outline danger" onClick={() => {
+      setError('');
+      dialog.current.showModal();
+    }}>Delete</button>
+    <dialog ref={dialog} className="confirm-dialog" aria-labelledby={headingId}>
+      <h2 id={headingId}>Move to Recently deleted?</h2>
+      <p><strong>{itemName}</strong> — {description}</p>
+      <p className="muted">You can restore it later from Recently deleted.</p>
+      <Notice>{error}</Notice>
+      <div className="row">
+        <button type="button" className="outline" disabled={busy} onClick={() => dialog.current.close()}>Cancel</button>
+        <button type="button" className="danger" disabled={busy} onClick={remove}>
+          {busy ? 'Moving…' : 'Move to Recently deleted'}
+        </button>
+      </div>
+    </dialog>
+  </>;
+}
+
+function BookTools({book, onSaved, onDeleted}) {
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(book.title);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function save(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api('/books/' + book.id, {method:'PATCH',body:{title}});
+      setEditing(false);
+      onSaved();
+    } catch (problem) {setError(problem.message);}
+    finally {setBusy(false);}
+  }
+  return <section className="book-tools">
+    <div className="row">
+      <button type="button" className="outline" aria-expanded={editing} onClick={() => {
+        setTitle(book.title);
+        setError('');
+        setEditing(value => !value);
+      }}>{editing ? 'Cancel edit' : 'Edit book'}</button>
+      <DeleteAction itemName={book.title} description="The book and its envelopes will be moved to Recently deleted."
+        endpoint={'/books/' + book.id} onDeleted={onDeleted} />
+    </div>
+    {editing && <form className="panel form" onSubmit={save}>
+      <label>Book title<input value={title} onChange={event => setTitle(event.target.value)} required maxLength="72" /></label>
+      <Notice>{error}</Notice>
+      <div className="row"><button disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
+        <button type="button" className="outline" disabled={busy} onClick={() => setEditing(false)}>Cancel</button></div>
+    </form>}
+  </section>;
+}
+
 function DraftTools({book, onSaved}) {
   const {name, organization, workspace} = useWorkspace();
   const [type, setType] = useState('prompt');
@@ -106,17 +237,53 @@ function formatDate(date) {
   return new Date(date + 'T12:00:00Z').toLocaleDateString('en', {dateStyle: 'long', timeZone: 'UTC'});
 }
 
-function Envelope({entry, book, reader, onSaved}) {
-  const {name} = useWorkspace();
+function Envelope({entry, book, reader, canEdit, onSaved}) {
+  const {name, workspace} = useWorkspace();
   const [open, setOpen] = useState(false);
   const [writing, setWriting] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(entry.title);
+  const [date, setDate] = useState(entry.date || '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const path = '/books/' + book.id + '/envelopes/' + entry.id + '/messages';
+  async function save(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api('/books/' + book.id + '/envelopes/' + entry.id, {method:'PATCH',body:{title,date}});
+      setEditing(false);
+      onSaved();
+    } catch (problem) {setError(problem.message);}
+    finally {setBusy(false);}
+  }
   return <article className="panel envelope">
     <div className="envelope-header">
       <div><h3>{entry.title}</h3><p className="muted">{entry.date ? 'Opens ' + formatDate(entry.date) : 'Open whenever you’re ready'}</p></div>
-      {entry.locked ? <span className="status">Sealed</span> : <button className="outline" aria-expanded={open}
-        aria-label={(open ? 'Close ' : 'Open ') + entry.title} onClick={() => setOpen(!open)}>{open ? 'Close' : 'Open envelope'}</button>}
+      <div className="row">
+        {canEdit && <>
+          <button type="button" className="outline" aria-expanded={editing} onClick={() => {
+            setTitle(entry.title);
+            setDate(entry.date || '');
+            setError('');
+            setEditing(value => !value);
+          }}>{editing ? 'Cancel edit' : 'Edit'}</button>
+          <DeleteAction itemName={entry.title} description="This envelope and its messages will be moved to Recently deleted."
+            endpoint={'/books/' + book.id + '/envelopes/' + entry.id} onDeleted={onSaved} />
+        </>}
+        {entry.locked ? <span className="status">Sealed</span> : <button type="button" className="outline" aria-expanded={open}
+          aria-label={(open ? 'Close ' : 'Open ') + entry.title} onClick={() => setOpen(!open)}>{open ? 'Close' : 'Open envelope'}</button>}
+      </div>
     </div>
+    {editing && <form className="envelope-edit form" onSubmit={save}>
+      <label>Envelope title<input value={title} onChange={event => setTitle(event.target.value)} required maxLength="80" /></label>
+      <label>Opening date <span className="muted">Optional; leave blank to open any time</span>
+        <input type="date" value={date} min={workspace.today} onChange={event => setDate(event.target.value)} /></label>
+      <Notice>{error}</Notice>
+      <div className="row"><button disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
+        <button type="button" className="outline" disabled={busy} onClick={() => setEditing(false)}>Cancel</button></div>
+    </form>}
     {open && !entry.locked && <div className="envelope-content">
       {!entry.messages.length && <p className="muted">This envelope is empty.</p>}
       {entry.messages.map((note, index) => <div className="note" key={index}>
@@ -166,6 +333,7 @@ function ShareReview({book, onSaved}) {
 
 export function Book() {
   const {id} = useParams();
+  const navigate = useNavigate();
   const [search] = useSearchParams();
   const preview = search.get('view') === 'preview';
   const review = search.get('view') === 'share';
@@ -190,13 +358,14 @@ export function Book() {
   const recipient = book.recipientId === workspace.user.id;
   const reader = recipient || preview;
   const base = '/book/' + book.id;
-  const editing = book.canOrganize && !preview && !review;
+  const organizing = book.canOrganize && !preview && !review;
+  const editing = book.canEdit && !preview && !review;
   const back = preview || review ? [base, 'Back to book'] : recipient ? ['/received', 'Received']
     : book.ownerId === workspace.user.id ? ['/books', 'My books'] : ['/contributions', 'Contributions'];
   return <div className="book-page">
     <Link className="back" to={back[0]}>← {back[1]}</Link>
     <Header eyebrow={preview ? 'Recipient preview' : organization(book.organizationId)?.name} title={book.title}
-      action={editing && <div className="row">
+      action={organizing && <div className="row">
         <Link className="button outline" to={base + '?view=preview'}>Preview book</Link>
         <Link className="button" to={base + '?view=share'}>Review &amp; share</Link>
       </div>}>
@@ -204,11 +373,15 @@ export function Book() {
     </Header>
     {preview && <p className="panel preview-note">This is how the book will look to {name(book.recipientId)}. Private messages from other contributors stay hidden in this preview.</p>}
     {review && book.canOrganize ? <ShareReview book={book} onSaved={updated} /> : <>
-      {editing && <DraftTools key={id} book={book} onSaved={updated} />}
+      {organizing && <DraftTools key={id} book={book} onSaved={updated} />}
+      {editing && <BookTools book={book} onSaved={updated} onDeleted={async() => {
+        await refresh();
+        navigate('/books', {replace:true});
+      }} />}
       <section className="envelopes">
         <h2>Envelopes</h2>
         {book.envelopes.length ? book.envelopes.map(entry => <Envelope key={book.id + entry.id + (reader ? '-reader' : '-editor')}
-          entry={entry} book={book} reader={reader} onSaved={updated} />)
+          entry={entry} book={book} reader={reader} canEdit={editing} onSaved={updated} />)
           : <p className="panel muted">No envelopes have been added yet.</p>}
       </section>
     </>}

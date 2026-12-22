@@ -89,21 +89,24 @@ export function publicAccount(account) { return {id:account._id,name:account.nam
 export const canAccess = (book, userId) =>
   book.ownerId === userId || book.contributors.includes(userId) || (book.shared && book.recipientId === userId);
 export const canOrganize = (book, userId) => book.ownerId === userId && !book.shared;
+export const canEdit = (book, userId) => !book.shared && (book.ownerId === userId || book.contributors.includes(userId));
 export const canContribute = (book, userId) => canAccess(book,userId) && book.recipientId !== userId && !book.shared;
 export const canRead = (book, envelope, message, userId) =>
   book.recipientId === userId ? book.shared && !sealed(envelope) : message.authorId === userId || message.audience === 'group';
 export function summarize(book, userId) {
   return {
     id:book._id,title:book.title,organizationId:book.organizationId,ownerId:book.ownerId,
-    recipientId:book.recipientId,contributors:book.contributors,shared:book.shared,envelopeCount:book.envelopes.length,
-    written:book.envelopes.flatMap(envelope=>envelope.messages).filter(message=>message.authorId===userId).length,
+    recipientId:book.recipientId,contributors:book.contributors,shared:book.shared,
+    envelopeCount:book.envelopes.filter(envelope=>!envelope.deletedAt).length,
+    written:book.envelopes.filter(envelope=>!envelope.deletedAt)
+      .flatMap(envelope=>envelope.messages).filter(message=>message.authorId===userId).length,
   };
 }
 export function bookDetails(book,userId,preview=false) {
   const recipientView = preview || book.recipientId === userId;
   return {
-    ...summarize(book,userId), canOrganize:canOrganize(book,userId), canContribute:canContribute(book,userId),
-    envelopes:book.envelopes.map(envelope=>{
+    ...summarize(book,userId), canOrganize:canOrganize(book,userId), canEdit:canEdit(book,userId), canContribute:canContribute(book,userId),
+    envelopes:book.envelopes.filter(envelope=>!envelope.deletedAt).map(envelope=>{
       const locked = recipientView && sealed(envelope);
       return {
         id:envelope.id,title:envelope.title,date:envelope.date,locked,
