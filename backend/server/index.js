@@ -1,0 +1,237 @@
+import express from 'express';
+import multer from 'multer';
+import {MongoClient} from 'mongodb';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
+import {existsSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {albumRoutes} from './albums.js';
+import {seed, demoAccounts, dateKey, validPassword, publicAccount, canAccess,
+  canOrganize, canContribute, canRead, summarize, bookDetails} from './model.js';
+
+const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/timecapsules';
+const port = Number(process.env.PORT || 4000);
+const client = new MongoClient(uri,{serverSelectionTimeoutMS:5000});
+try {
+  await client.connect();
+  await seed(client.db());
+} catch (error) {
+  console.error('Cannot start TimeCapsules. Start local MongoDB and check MONGODB_URI.',error.message);
+  await client.close();
+  process.exit(1);
+}
+const db = client.db();
+const users=db.collection('users'), sessions=db.collection('sessions'), organizations=db.collection('organizations'),
+  books=db.collection('books'), attachments=db.collection('attachments');
+const app=express();
+const cookie='tc_sid';
+const cookieOptions={httpOnly:true,sameSite:'strict',path:'/',maxAge:7*86400000};
+const hash=value=>createHash('sha256').update(value).digest('hex');
+const sessionToken=req=>req.get('cookie')?.match(/(?:^|;\s*)tc_sid=([a-f0-9]{64})(?:;|$)/)?.[1];
+const isValidId=value=>typeof value==='string'&&/^[a-z0-9-]{1,60}$/i.test(value);
+const bad=(message,status=400)=>Object.assign(new Error(message),{status});
+function string(value,label,max,required=true){
+  if(value==null&&!required)return '';
+  if(typeof value!=='string')throw bad('Enter '+label+'.');
+  const trimmed=value.trim();
+  if((required&&!trimmed)||trimmed.length>max)throw bad('Enter '+label+' of '+(required?'1 to ':'up to ')+max+' characters.');
+  return trimmed;
+}
+function ids(value){
+  if(value==null)return [];
+  if(!Array.isArray(value)||value.some(id=>!isValidId(id)))throw bad('Choose valid demo accounts.');
+  return [...new Set(value)];
+}
+function validDate(date) {
+  if (!date) return true;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const parsed=new Date(date+'T00:00:00Z');
+  return Number.isFinite(parsed.valueOf())&&parsed.toISOString().slice(0,10)===date&&date>=dateKey();
+}
+const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:15*1024*1024,files:2,fields:3,fieldSize:4000}})
+  .fields([{name:'photo',maxCount:1},{name:'voice',maxCount:1}]);
+const photoTypes=new Set(['image/jpeg','image/png','image/webp','image/gif']);
+const audioTypes=new Set(['audio/aac','audio/mp4','audio/mpeg','audio/ogg','audio/wav','audio/webm','audio/x-m4a','audio/x-wav']);
+
+app.disable('x-powered-by');
+app.use('/api',(req,res,next)=>{
+  res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+  const origin=req.get('origin');
+  if(!['GET','HEAD','OPTIONS'].includes(req.method)&&origin&&origin!=='http://'+req.get('host')) {
+    return next(bad('Request origin does not match this app.',403));
+  }
+  next();
+});
+app.use(express.json({limit:'32kb'}));
+app.get('/api/health',async(_req,res)=>{
+  await db.command({ping:1});
+  res.json({status:'ok',database:'MongoDB'});
+});
+app.get('/api/demo-accounts',(_req,res)=>res.json(demoAccounts.map(publicAccount)));
+app.post('/api/login',async(req,res)=>{
+  const email=string(req.body?.email,'an email',120).toLowerCase();
+  const account=await users.findOne({email});
+  if(!validPassword(account,req.body?.password))throw bad('The email or password does not match a demo account.',401);
+  const old=sessionToken(req);
+  if(old)await sessions.deleteOne({_id:hash(old)});
+  const token=randomBytes(32).toString('hex');
+  await sessions.insertOne({_id:hash(token),userId:account._id,expires:new Date(Date.now()+cookieOptions.maxAge)});
+  res.cookie(cookie,token,cookieOptions).json(publicAccount(account));
+});
+app.post('/api/logout',async(req,res)=>{
+  const token=sessionToken(req);
+  if(token)await sessions.deleteOne({_id:hash(token)});
+  res.clearCookie(cookie,{path:'/',httpOnly:true,sameSite:'strict'}).sendStatus(204);
+});
+const registerOwnerAlbums = await albumRoutes(app, db, bad, string);
+app.use('/api',async(req,res,next)=>{
+  const token=sessionToken(req);
+  const session=token&&await sessions.findOne({_id:hash(token),expires:{$gt:new Date()}});
+  req.user=session&&await users.findOne({_id:session.userId});
+  if(!req.user)throw bad('Sign in to continue.',401);
+  next();
+});
+registerOwnerAlbums();
+
+async function organizationFor(id,userId){
+  const item=isValidId(id)&&await organizations.findOne({_id:id,members:userId});
+  if(!item)throw bad('Organization not found.',404);
+  return item;
+}
+async function bookFor(id,userId){
+  const item=isValidId(id)&&await books.findOne({_id:id});
+  if(!item||!canAccess(item,userId))throw bad('Book not found.',404);
+  await organizationFor(item.organizationId,userId);
+  return item;
+}
+async function safeAccountIds(values){
+  const selected=ids(values);
+  const known=await users.countDocuments({_id:{$in:selected}});
+  if(known!==selected.length)throw bad('Choose existing demo accounts.');
+  return selected;
+}
+app.get('/api/workspace',async(req,res)=>{
+  const id=req.user._id;
+  const groups=await organizations.find({members:id}).toArray();
+  const owned=await books.find({organizationId:{$in:groups.map(group=>group._id)},
+    $or:[{ownerId:id},{contributors:id},{recipientId:id,shared:true}]}).toArray();
+  res.json({
+    user:publicAccount(req.user),people:demoAccounts.map(publicAccount),today:dateKey(),
+    organizations:groups.map(item=>({id:item._id,name:item.name,ownerId:item.ownerId,members:item.members})),
+    books:owned.map(item=>summarize(item,id)),
+  });
+});
+app.post('/api/organizations',async(req,res)=>{
+  const ownerId=req.user._id;
+  const item={_id:randomUUID(),name:string(req.body?.name,'an organization name',60),ownerId,
+    members:[...new Set([ownerId,...await safeAccountIds(req.body?.members)])]};
+  await organizations.insertOne(item);
+  res.status(201).json({id:item._id});
+});
+app.post('/api/organizations/:id/members',async(req,res)=>{
+  const group=await organizationFor(req.params.id,req.user._id);
+  if(group.ownerId!==req.user._id)throw bad('Only the organization owner can add members.',403);
+  const [memberId]=await safeAccountIds([req.body?.memberId]);
+  await organizations.updateOne({_id:group._id},{$addToSet:{members:memberId}});
+  res.sendStatus(204);
+});
+app.post('/api/books',async(req,res)=>{
+  const ownerId=req.user._id;
+  const organization=await organizationFor(req.body?.organizationId,ownerId);
+  const recipientId=req.body?.recipientId;
+  if(recipientId===ownerId||!organization.members.includes(recipientId))throw bad('Choose another member as recipient.');
+  const contributors=ids(req.body?.contributors);
+  if(contributors.some(id=>id===ownerId||id===recipientId||!organization.members.includes(id)))throw bad('Choose contributors from this organization.');
+  const item={_id:randomUUID(),organizationId:organization._id,title:string(req.body?.title,'a book title',72),
+    ownerId,recipientId,contributors,shared:false,envelopes:[]};
+  await books.insertOne(item);
+  res.status(201).json({id:item._id});
+});
+app.get('/api/books/:id',async(req,res)=>{
+  const item=await bookFor(req.params.id,req.user._id);
+  const preview=req.query.preview==='1';
+  if(preview&&!canOrganize(item,req.user._id))throw bad('Only the organizer can preview a draft.',403);
+  res.json(bookDetails(item,req.user._id,preview));
+});
+app.post('/api/books/:id/contributors',async(req,res)=>{
+  const item=await bookFor(req.params.id,req.user._id);
+  if(!canOrganize(item,req.user._id))throw bad('This book cannot be changed.',403);
+  const org=await organizationFor(item.organizationId,req.user._id);
+  const id=req.body?.memberId;
+  if(!org.members.includes(id)||id===item.ownerId||id===item.recipientId)throw bad('Choose another organization member.');
+  const updated=await books.updateOne({_id:item._id,shared:false},{$addToSet:{contributors:id}});
+  if(!updated.matchedCount)throw bad('This book has already been shared.',409);
+  res.sendStatus(204);
+});
+app.post('/api/books/:id/envelopes',async(req,res)=>{
+  const item=await bookFor(req.params.id,req.user._id);
+  if(!canOrganize(item,req.user._id))throw bad('This book cannot be changed.',403);
+  const date=string(req.body?.date,'an opening date',10,false);
+  if(!validDate(date))throw bad('Pick a valid opening date today or later.');
+  const entry={id:randomUUID(),title:string(req.body?.title,'an envelope title',80),date,messages:[]};
+  const updated=await books.updateOne({_id:item._id,shared:false},{$push:{envelopes:entry}});
+  if(!updated.matchedCount)throw bad('This book has already been shared.',409);
+  res.status(201).json({id:entry.id});
+});
+app.post('/api/books/:id/envelopes/:envelopeId/messages',async(req,_res,next)=>{
+  req.book=await bookFor(req.params.id,req.user._id);
+  if(!canContribute(req.book,req.user._id))throw bad('You cannot contribute to this book.',403);
+  if(!req.book.envelopes.some(entry=>entry.id===req.params.envelopeId))throw bad('Envelope not found.',404);
+  next();
+},upload,async(req,res)=>{
+  const body=string(req.body?.body,'a message',1000,false);
+  const audience=req.body?.audience;
+  if(!['group','private'].includes(audience))throw bad('Choose who can read the message.');
+  const files=[['photo',req.files?.photo?.[0]],['voice',req.files?.voice?.[0]]].filter(([,file])=>file);
+  if(!files.length&&!body)throw bad('Write a message or add an attachment.');
+  const id=randomUUID();
+  const media=files.map(([kind,file])=>{
+    const types=kind==='photo'?photoTypes:audioTypes;
+    if(!types.has(file.mimetype)||!file.size||(kind==='photo'&&file.size>10*1024*1024))throw bad('Choose a supported image or audio file within the size limit.');
+    return {_id:randomUUID(),bookId:req.book._id,envelopeId:req.params.envelopeId,messageId:id,
+      kind,type:file.mimetype,bytes:file.buffer,caption:kind==='photo'?string(req.body?.caption,'a photo description',180,false):''};
+  });
+  try {
+    if(media.length)await attachments.insertMany(media);
+    const note={id,authorId:req.user._id,body,audience,media:media.map(asset=>({id:asset._id,kind:asset.kind,caption:asset.caption}))};
+    const updated=await books.updateOne({_id:req.book._id,shared:false,'envelopes.id':req.params.envelopeId},{$push:{'envelopes.$.messages':note}});
+    if(!updated.matchedCount)throw bad('This book was shared before the message could be saved.',409);
+  } catch(error) {
+    if(media.length)await attachments.deleteMany({_id:{$in:media.map(asset=>asset._id)}});
+    throw error;
+  }
+  res.status(201).json({id});
+});
+app.post('/api/books/:id/share',async(req,res)=>{
+  const item=await bookFor(req.params.id,req.user._id);
+  if(item.ownerId!==req.user._id)throw bad('Only the organizer can share this book.',403);
+  if(item.shared)return res.sendStatus(204);
+  const updated=await books.updateOne({_id:item._id,shared:false,'envelopes.messages.0':{$exists:true}},{$set:{shared:true,sharedAt:new Date()}});
+  if(!updated.matchedCount&&!(await books.findOne({_id:item._id,shared:true})))throw bad('Add at least one message before sharing.');
+  res.sendStatus(204);
+});
+app.get('/api/media/:id',async(req,res)=>{
+  const id=req.params.id;
+  const asset=isValidId(id)&&await attachments.findOne({_id:id},{projection:{bookId:1,envelopeId:1,messageId:1}});
+  if(!asset)throw bad('Attachment not found.',404);
+  const item=await bookFor(asset.bookId,req.user._id);
+  const entry=item.envelopes.find(e=>e.id===asset.envelopeId);
+  const note=entry?.messages.find(m=>m.id===asset.messageId&&m.media.some(a=>a.id===id));
+  if(!note||!canRead(item,entry,note,req.user._id))throw bad('Attachment not found.',404);
+  const stored=await attachments.findOne({_id:id},{projection:{bytes:1,type:1}});
+  if(!stored)throw bad('Attachment not found.',404);
+  res.type(stored.type).send(Buffer.from(stored.bytes.buffer));
+});
+
+app.use('/api',(_req,_res,next)=>next(bad('This endpoint does not exist.',404)));
+const dist=fileURLToPath(new URL('../../frontend/dist/',import.meta.url));
+if(existsSync(dist)) {
+  app.use(express.static(dist));
+  app.get('/{*route}',(_req,res)=>res.sendFile('index.html',{root:dist}));
+}
+app.use((error,_req,res,_next)=>{
+  const status=error instanceof multer.MulterError?400:error.status||500;
+  if(status>=500)console.error(error);
+  res.status(status).json({error:status>=500?'TimeCapsules could not complete the request.':error.message});
+});
+const server=app.listen(port,'127.0.0.1',()=>console.log('TimeCapsules API: http://127.0.0.1:'+port));
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>server.close(async()=>{await client.close();process.exit(0);}));

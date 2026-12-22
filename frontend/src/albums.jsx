@@ -1,0 +1,216 @@
+import {useEffect, useRef, useState} from 'react';
+import {Link, useNavigate, useParams} from 'react-router-dom';
+import {api, Brand, Header, Notice, post, useWorkspace} from './workspace';
+
+function useAlbumRequest(path) {
+  const [result, setResult] = useState(null);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const cancel = new AbortController();
+    api(path, {signal: cancel.signal}).then(data => setResult({path, data})).catch(error => {
+      if (error.name !== 'AbortError') setResult({path, error: error.message});
+    });
+    return () => cancel.abort();
+  }, [path, revision]);
+  return {...(result?.path === path ? result : {}), refresh: () => setRevision(i => i + 1)};
+}
+
+export function AlbumLibrary() {
+  const {data: albums, error} = useAlbumRequest('/albums');
+  return <section>
+    <div className="library-subheading"><h2>Photo books</h2><Link className="button outline" to="/new-album">New photo book</Link></div>
+    <Notice>{error}</Notice>
+    {albums?.length ? <div className="library-stack">{albums.map(album =>
+      <article className="panel book-tile album-tile" key={album.id}>
+        <div>
+          <p className="eyebrow">Photo album</p>
+          <h2><Link to={'/album/' + album.id}>{album.title}</Link></h2>
+          <p className="muted">{album.count} {album.count === 1 ? 'photo' : 'photos'}</p>
+        </div>
+        {album.cover && <img src={album.cover} alt="" />}
+      </article>)}</div>
+      : albums && <p className="panel muted">Start a photo book for a trip, a night out, or a family gathering.</p>}
+  </section>;
+}
+
+export function NewAlbum() {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const navigate = useNavigate();
+  async function create(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const values = Object.fromEntries(new FormData(event.currentTarget));
+      const {id} = await post('/albums', values);
+      navigate('/album/' + id);
+    } catch (error) {setError(error.message);}
+    finally {setBusy(false);}
+  }
+  return <div className="narrow">
+    <Link className="back" to="/books">← My books</Link>
+    <Header title="New photo book" />
+    <form className="panel form" onSubmit={create}>
+      <label>Book title<input name="title" required maxLength="72" /></label>
+      <label>A note about the book <span className="muted">Optional</span><textarea name="description" rows="3" maxLength="240" /></label>
+      <Notice>{error}</Notice>
+      <div><button disabled={busy}>Create photo book</button></div>
+    </form>
+  </div>;
+}
+
+function Gallery({album}) {
+  const [index, setIndex] = useState(0);
+  const dialog = useRef(null);
+  const photos = album.photos;
+  if (!photos.length) return <p className="panel muted">This photo book is empty.</p>;
+  const active = photos[index] || photos[0];
+  function open(index) {
+    setIndex(index);
+    dialog.current.showModal();
+  }
+  function move(offset) {
+    setIndex(i => (i + offset + photos.length) % photos.length);
+  }
+  return <>
+    <div className="album-grid">
+      {photos.map((photo, i) => <figure key={photo.id}>
+        <button type="button" className="photo-button" onClick={() => open(i)} aria-label={'View photo ' + (i + 1) + (photo.caption ? ', ' + photo.caption : '')}>
+          <img src={photo.src} alt={photo.alt} loading={i > 2 ? 'lazy' : 'eager'} />
+        </button>
+        {(photo.caption || photo.credit) && <figcaption>
+          {photo.caption}
+          {photo.credit && <a className="photo-credit" href={photo.credit.url} target="_blank" rel="noreferrer">
+            {photo.credit.photographer} on Pexels
+          </a>}
+        </figcaption>}
+      </figure>)}
+    </div>
+    <dialog ref={dialog} className="photo-dialog" aria-label="Photo viewer" onKeyDown={event => {
+      if (event.key === 'ArrowLeft') move(-1);
+      if (event.key === 'ArrowRight') move(1);
+    }}>
+      <div className="photo-dialog-top"><span>{index + 1} of {photos.length}</span>
+        <button type="button" className="outline" autoFocus onClick={() => dialog.current.close()}>Close</button></div>
+      <img src={active.src} alt={active.alt} />
+      <div className="photo-dialog-top">
+        <button type="button" className="outline" disabled={photos.length < 2} onClick={() => move(-1)}>Previous</button>
+        <p>{active.caption}</p>
+        <button type="button" className="outline" disabled={photos.length < 2} onClick={() => move(1)}>Next</button>
+      </div>
+    </dialog>
+  </>;
+}
+
+function AlbumTools({album, refresh}) {
+  const [showShare, setShowShare] = useState(false);
+  const [showPhoto, setShowPhoto] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [status, setStatus] = useState('');
+  const [updatedCode, setUpdatedCode] = useState(undefined);
+  const input = useRef(null);
+  const path = '/albums/' + album.id;
+  const code = updatedCode === undefined ? album.shareCode : updatedCode;
+  const sharePath = code ? '#/shared-album/' + code : '';
+  const shareURL = sharePath && new URL(sharePath, window.location.href).href;
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+
+  async function savePhoto(event) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      await post(path + '/photos', data);
+      setShowPhoto(false);
+      setStatus('Photo added.');
+      refresh();
+    } catch (error) {setError(error.message);}
+    finally {setBusy(false);}
+  }
+  async function updateLink() {
+    setBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      if (code) {
+        await api(path + '/share', {method:'DELETE'});
+        setUpdatedCode(null);
+        setStatus('Link turned off.');
+      } else {
+        const result = await post(path + '/share');
+        setUpdatedCode(result.shareCode);
+      }
+      refresh();
+    } catch (error) {setError(error.message);}
+    finally {setBusy(false);}
+  }
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(shareURL);
+      setStatus('Link copied.');
+    } catch {
+      input.current?.select();
+      setStatus('Select and copy the link above.');
+    }
+  }
+  return <div className="album-tools">
+    <div className="row">
+      <button type="button" className="outline" aria-expanded={showPhoto} onClick={() => setShowPhoto(!showPhoto)}>Add photo</button>
+      <button type="button" aria-expanded={showShare} onClick={() => setShowShare(!showShare)}>Share photo book</button>
+    </div>
+    {showPhoto && <form className="panel form" onSubmit={savePhoto}>
+      <label>Photo<input name="photo" type="file" accept="image/jpeg,image/png,image/webp" required /></label>
+      <label>Caption <span className="muted">Optional</span><input name="caption" maxLength="160" /></label>
+      {code && <p className="muted">People with the current link will see this photo.</p>}
+      <div><button disabled={busy}>Save photo</button></div>
+    </form>}
+    {showShare && <section className="panel form" aria-label="Sharing">
+      <p>Anyone with the link can open the photo book without signing in.</p>
+      {local && <p className="muted">This local demo link opens on this computer. Sharing with people on other devices needs a hosted site.</p>}
+      {shareURL && <label>Share link<input ref={input} value={shareURL} readOnly onFocus={event => event.target.select()} /></label>}
+      <div className="row">
+        {shareURL && <>
+          <button type="button" onClick={copy}>Copy link</button>
+          <a className="button outline" href={sharePath} target="_blank" rel="noreferrer">Open link</a>
+        </>}
+        <button type="button" className={code ? 'outline' : ''} disabled={busy || !album.photos.length} onClick={updateLink}>
+          {code ? 'Turn off link' : 'Generate link'}
+        </button>
+      </div>
+    </section>}
+    <Notice>{error}</Notice>
+    {status && <p role="status" className="muted">{status}</p>}
+  </div>;
+}
+
+export function PhotoBook({mode = 'owner'}) {
+  const {id, code} = useParams();
+  const {workspace} = useWorkspace();
+  const path = mode === 'example' ? '/album-example' : mode === 'shared' ? '/shared-albums/' + code : '/albums/' + id;
+  const {data: album, error, refresh} = useAlbumRequest(path);
+  const layout = <div className="album-page">
+    {mode === 'owner' && <Link className="back" to="/books">← My books</Link>}
+    <Notice>{error}</Notice>
+    {!album && !error && <p role="status">Opening photo book…</p>}
+    {album && <>
+      <header className="album-heading">
+        {album.sample && <p className="eyebrow">Sample photo book</p>}
+        <h1>{album.title}</h1>
+        {album.description && <p>{album.description}</p>}
+        {mode === 'example' && workspace?.user.id === 'sara' && <Link to="/album/lisbon-weekend">Open your copy</Link>}
+      </header>
+      {mode === 'owner' && <AlbumTools key={album.id} album={album} refresh={refresh} />}
+      <Gallery key={album.id} album={album} />
+    </>}
+  </div>;
+  if (mode === 'owner') return layout;
+  if (mode === 'example') return <main className="page">{layout}</main>;
+  return <>
+    <header className="top"><div className="top-inner"><Brand /></div></header>
+    <main className="page">{layout}</main>
+  </>;
+}

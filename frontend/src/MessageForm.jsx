@@ -1,0 +1,134 @@
+import {useEffect, useRef, useState} from 'react';
+import {Notice, post} from './workspace';
+
+const photoTypes = 'image/jpeg,image/png,image/webp,image/gif';
+const voiceTypes = 'audio/aac,audio/mp4,audio/mpeg,audio/ogg,audio/wav,audio/webm,audio/x-m4a,audio/x-wav';
+
+function usePreview(file) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    if (!file) {setUrl(''); return;}
+    const url = URL.createObjectURL(file);
+    setUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return url;
+}
+
+export function MessageForm({path, onSaved, onCancel}) {
+  const [photo, setPhoto] = useState(null);
+  const [voice, setVoice] = useState(null);
+  const [recording, setRecording] = useState(false);
+  const [permission, setPermission] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const recorder = useRef(null);
+  const mounted = useRef(true);
+  const photoUrl = usePreview(photo);
+  const voiceUrl = usePreview(voice);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const running = recorder.current;
+      if (running?.state === 'recording') running.stop();
+      running?.stream.getTracks().forEach(track => track.stop());
+    };
+  }, []);
+  async function record() {
+    if (recording) {
+      if (recorder.current?.state === 'recording') recorder.current.stop();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+      setError('This browser cannot record audio. You can upload a voice note instead.');
+      return;
+    }
+    setPermission(true);
+    setError('');
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({audio: true});
+      if (!mounted.current) {stream.getTracks().forEach(track => track.stop()); return;}
+      const mimeType = ['audio/webm', 'audio/ogg', 'audio/mp4'].find(type => MediaRecorder.isTypeSupported(type));
+      const active = new MediaRecorder(stream, mimeType ? {mimeType} : undefined);
+      recorder.current = active;
+      const chunks = [];
+      active.addEventListener('dataavailable', event => {if (event.data.size) chunks.push(event.data);});
+      const timer = setTimeout(() => {if (active.state === 'recording') active.stop();}, 60000);
+      active.addEventListener('stop', () => {
+        clearTimeout(timer);
+        stream.getTracks().forEach(track => track.stop());
+        if (!mounted.current) return;
+        const type = (active.mimeType || chunks[0]?.type || 'audio/webm').split(';')[0];
+        const extension = type === 'audio/mp4' ? 'm4a' : type.split('/')[1];
+        if (chunks.length) setVoice(new File(chunks, 'voice-note.' + extension, {type}));
+        setRecording(false);
+      });
+      active.start();
+      setRecording(true);
+    } catch {
+      stream?.getTracks().forEach(track => track.stop());
+      if (mounted.current) setError('Could not start the microphone. Check permission or upload an audio file.');
+    } finally {
+      if (mounted.current) setPermission(false);
+    }
+  }
+  function selectFile(event, setFile, limit) {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    if (file.size > limit * 1024 * 1024) {
+      setError('Choose a file under ' + limit + ' MB.');
+      return;
+    }
+    setError('');
+    setFile(file);
+  }
+  async function submit(event) {
+    event.preventDefault();
+    if (recording || permission) return;
+    const data = new FormData(event.currentTarget);
+    if (photo) data.set('photo', photo);
+    if (voice) data.set('voice', voice);
+    setError('');
+    setBusy(true);
+    try {
+      await post(path, data);
+      onSaved();
+    } catch (problem) {setError(problem.message);}
+    finally {setBusy(false);}
+  }
+  return <form className="form write-form" onSubmit={submit}>
+    <h3>Write a message</h3>
+    <label>Message<textarea name="body" rows="4" maxLength="1000" /></label>
+    <label>Who can read it?<select name="audience">
+      <option value="group">Book members and recipient</option>
+      <option value="private">Only me and the recipient</option>
+    </select></label>
+    <div className="attachment-fields">
+      <div>
+        <label>Photo<input type="file" accept={photoTypes} onChange={event => selectFile(event, setPhoto, 10)} /></label>
+        {photo && <div className="attachment-preview">
+          {photoUrl && <img src={photoUrl} alt="Selected photo" />}
+          <button type="button" className="text-button" onClick={() => setPhoto(null)}>Remove photo</button>
+          <label>Photo description<input name="caption" maxLength="180" /></label>
+        </div>}
+      </div>
+      <div>
+        <label>Voice note<input type="file" accept={voiceTypes} disabled={recording} onChange={event => selectFile(event, setVoice, 15)} /></label>
+        <button type="button" className="outline record" disabled={permission || busy} onClick={record}>
+          {recording ? 'Stop recording' : permission ? 'Waiting for permission…' : 'Record voice note'}
+        </button>
+        {recording && <p className="muted" role="status">Recording for up to 60 seconds.</p>}
+        {voice && <div className="attachment-preview">
+          {voiceUrl && <audio controls src={voiceUrl} aria-label="Voice note preview" />}
+          <button type="button" className="text-button" onClick={() => setVoice(null)}>Remove voice note</button>
+        </div>}
+      </div>
+    </div>
+    <Notice>{error}</Notice>
+    <div className="row"><button disabled={busy || recording || permission}>{busy ? 'Saving…' : 'Save message'}</button>
+      <button type="button" className="outline" disabled={busy} onClick={onCancel}>Cancel</button></div>
+  </form>;
+}
