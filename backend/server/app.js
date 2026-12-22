@@ -23,7 +23,7 @@ export async function connectTimeCapsules(uri, {hosted=false, database} = {}) {
 
 async function createApp(db, hosted) {
   const users=db.collection('users'), sessions=db.collection('sessions'), organizations=db.collection('organizations'),
-    books=db.collection('books'), attachments=db.collection('attachments');
+    books=db.collection('books'), attachments=db.collection('attachments'), albums=db.collection('albums');
   const app=express();
   const cookie='tc_sid';
   const secure=hosted&&process.env.VERCEL_ENV!=='development';
@@ -122,13 +122,21 @@ async function createApp(db, hosted) {
     const userId=req.user._id;
     const editor={$or:[{ownerId:userId},{contributors:userId}]};
     const deletedBooks=await books.find({deletedAt:{$type:'date'},...editor}).sort({deletedAt:-1}).toArray();
+    const deletedAlbums=await albums.find({ownerId:userId,deletedAt:{$type:'date'}}).sort({deletedAt:-1}).toArray();
     const activeBooks=await books.find({deletedAt:{$exists:false},...editor,
       envelopes:{$elemMatch:{deletedAt:{$type:'date'}}}}).toArray();
     const deletedEnvelopes=activeBooks.flatMap(book=>book.envelopes
       .filter(envelope=>envelope.deletedAt)
       .map(envelope=>({id:envelope.id,title:envelope.title,bookId:book._id,bookTitle:book.title,deletedAt:envelope.deletedAt})))
       .sort((a,b)=>new Date(b.deletedAt)-new Date(a.deletedAt));
-    res.json({books:deletedBooks.map(book=>({id:book._id,title:book.title,deletedAt:book.deletedAt})),envelopes:deletedEnvelopes});
+    res.json({books:deletedBooks.map(book=>({id:book._id,title:book.title,deletedAt:book.deletedAt})),
+      envelopes:deletedEnvelopes,albums:deletedAlbums.map(album=>({id:album._id,title:album.title,deletedAt:album.deletedAt}))});
+  });
+  app.post('/api/trash/albums/:id/restore',async(req,res)=>{
+    const item=await albums.findOne({_id:req.params.id,ownerId:req.user._id,deletedAt:{$type:'date'}});
+    if(!item)throw bad('Deleted photo book not found.',404);
+    await albums.updateOne({_id:item._id,ownerId:req.user._id},{$unset:{deletedAt:'',deletedBy:''}});
+    res.sendStatus(204);
   });
   app.post('/api/trash/books/:id/restore',async(req,res)=>{
     const userId=req.user._id;

@@ -117,6 +117,7 @@ legend { font-size: .94rem; font-weight: 600; margin-bottom: 8px; }
 .library-stack { display: grid; gap: 12px; }
 .library-subheading { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .album-tile { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.album-tile-actions { margin-top: 10px; }
 .album-tile img { width: clamp(82px, 14vw, 144px); aspect-ratio: 4 / 3; flex: none; object-fit: cover; border-radius: 4px; }
 .book-tile h2 { overflow-wrap: anywhere; }
 .album-heading { max-width: 54ch; margin-bottom: 27px; }

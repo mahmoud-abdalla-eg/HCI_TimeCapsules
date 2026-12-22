@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from 'react';
 import {Link, useNavigate, useParams} from 'react-router-dom';
 import {api, Brand, Header, Notice, post, useWorkspace} from './workspace';
 import {downloadPhotoArchive} from './photo-download';
+import {DeleteAction} from './books';
 
 function useAlbumRequest(path) {
   const [result, setResult] = useState(null);
@@ -17,7 +18,7 @@ function useAlbumRequest(path) {
 }
 
 export function AlbumLibrary() {
-  const {data: albums, error} = useAlbumRequest('/albums');
+  const {data: albums, error, refresh} = useAlbumRequest('/albums');
   return <section>
     <div className="library-subheading"><h2>Photo books</h2><Link className="button outline" to="/new-album">New photo book</Link></div>
     <Notice>{error}</Notice>
@@ -27,6 +28,10 @@ export function AlbumLibrary() {
           <p className="eyebrow">Photo album</p>
           <h2><Link to={'/album/' + album.id}>{album.title}</Link></h2>
           <p className="muted">{album.count} {album.count === 1 ? 'photo' : 'photos'}</p>
+          <div className="album-tile-actions">
+            <DeleteAction itemName={album.title} description="This photo book and its photos will be moved to Recently deleted."
+              endpoint={'/albums/' + album.id} onDeleted={refresh} />
+          </div>
         </div>
         {album.cover && <img src={album.cover} alt="" />}
       </article>)}</div>
@@ -161,12 +166,15 @@ function Gallery({album}) {
   </>;
 }
 
-function AlbumTools({album, refresh}) {
+function AlbumTools({album, refresh, onDeleted}) {
   const [showShare, setShowShare] = useState(false);
   const [showPhoto, setShowPhoto] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const [title, setTitle] = useState(album.title);
+  const [description, setDescription] = useState(album.description || '');
   const [updatedCode, setUpdatedCode] = useState(undefined);
   const input = useRef(null);
   const photoInput = useRef(null);
@@ -176,6 +184,20 @@ function AlbumTools({album, refresh}) {
   const sharePath = code ? '#/shared-album/' + code : '';
   const shareURL = sharePath && new URL(sharePath, window.location.href).href;
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+
+  async function saveDetails(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      await api(path, {method:'PATCH', body:{title, description}});
+      setShowDetails(false);
+      setStatus('Photo book details saved.');
+      refresh();
+    } catch (problem) {setError(problem.message);}
+    finally {setBusy(false);}
+  }
 
   async function savePhoto(event) {
     event.preventDefault();
@@ -247,9 +269,23 @@ function AlbumTools({album, refresh}) {
   }
   return <div className="album-tools">
     <div className="row">
+      <button type="button" className="outline" aria-expanded={showDetails} onClick={() => {
+        setTitle(album.title);
+        setDescription(album.description || '');
+        setError('');
+        setShowDetails(!showDetails);
+      }}>{showDetails ? 'Cancel edit' : 'Edit photo book'}</button>
       <button type="button" className="outline" disabled={!remainingPhotos || busy} aria-expanded={showPhoto} onClick={() => setShowPhoto(!showPhoto)}>Add photos</button>
       <button type="button" aria-expanded={showShare} onClick={() => setShowShare(!showShare)}>Share photo book</button>
+      <DeleteAction itemName={album.title} description="This photo book and its photos will be moved to Recently deleted."
+        endpoint={path} onDeleted={onDeleted} />
     </div>
+    {showDetails && <form className="panel form" onSubmit={saveDetails}>
+      <label>Photo book title<input value={title} onChange={event => setTitle(event.target.value)} required maxLength="72" /></label>
+      <label>Description <span className="muted">Optional</span><textarea value={description} onChange={event => setDescription(event.target.value)} maxLength="240" rows="3" /></label>
+      <div className="row"><button disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
+        <button type="button" className="outline" disabled={busy} onClick={() => setShowDetails(false)}>Cancel</button></div>
+    </form>}
     {showPhoto && <form className="panel form" onSubmit={savePhoto}>
       <label>Photos<input ref={photoInput} name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple required disabled={!remainingPhotos || busy} /></label>
       <p className="muted">Choose several at once. {remainingPhotos} {remainingPhotos === 1 ? 'spot' : 'spots'} left in this book.</p>
@@ -278,6 +314,7 @@ function AlbumTools({album, refresh}) {
 
 export function PhotoBook({mode = 'owner'}) {
   const {id, code} = useParams();
+  const navigate = useNavigate();
   const {workspace} = useWorkspace();
   const path = mode === 'example' ? '/album-example' : mode === 'shared' ? '/shared-albums/' + code : '/albums/' + id;
   const {data: album, error, refresh} = useAlbumRequest(path);
@@ -292,7 +329,8 @@ export function PhotoBook({mode = 'owner'}) {
         {album.description && <p>{album.description}</p>}
         {mode === 'example' && workspace?.user.id === 'sara' && <Link to="/album/lisbon-weekend">Open your copy</Link>}
       </header>
-      {mode === 'owner' && <AlbumTools key={album.id} album={album} refresh={refresh} />}
+      {mode === 'owner' && <AlbumTools key={album.id} album={album} refresh={refresh}
+        onDeleted={() => navigate('/books', {replace:true})} />}
       <Gallery key={album.id} album={album} />
     </>}
   </div>;

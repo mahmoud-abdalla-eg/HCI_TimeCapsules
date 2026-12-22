@@ -80,13 +80,26 @@ export function RecentlyDeleted() {
   const data = result.revision === revision ? result.data : null;
   const deletedBooks = data?.books || [];
   const deletedEnvelopes = data?.envelopes || [];
+  const deletedAlbums = data?.albums || [];
   return <div>
     <Link className="back" to="/books">← My books</Link>
-    <Header title="Recently deleted">Books and envelopes you deleted can be restored here.</Header>
+    <Header title="Recently deleted">Envelope books, photo books, and envelopes you deleted can be restored here.</Header>
     <Notice>{error || (result.revision === revision ? result.error : '')}</Notice>
     {result.revision !== revision && !error && <p role="status">Loading deleted items…</p>}
-    {result.revision === revision && !result.error && !deletedBooks.length && !deletedEnvelopes.length &&
+    {result.revision === revision && !result.error && !deletedBooks.length && !deletedEnvelopes.length && !deletedAlbums.length &&
       <p className="panel muted">Nothing has been deleted yet.</p>}
+    {!!deletedAlbums.length && <section className="recently-deleted">
+      <h2>Photo books</h2>
+      <div className="library-stack">{deletedAlbums.map(item => {
+        const key = 'album-' + item.id;
+        return <article className="panel deleted-item" key={key}>
+          <div><h3>{item.title}</h3><p className="muted">Deleted {new Date(item.deletedAt).toLocaleDateString()}</p></div>
+          <button type="button" className="outline" disabled={!!busy} onClick={() => restore(key,'/trash/albums/' + item.id + '/restore')}>
+            {busy === key ? 'Restoring…' : 'Restore'}
+          </button>
+        </article>;
+      })}</div>
+    </section>}
     {!!deletedBooks.length && <section className="recently-deleted">
       <h2>Books</h2>
       <div className="library-stack">{deletedBooks.map(item => {
@@ -115,7 +128,7 @@ export function RecentlyDeleted() {
   </div>;
 }
 
-function DeleteAction({itemName, description, endpoint, onDeleted}) {
+export function DeleteAction({itemName, description, endpoint, onDeleted}) {
   const dialog = useRef(null);
   const headingId = 'delete-heading-' + useId();
   const [busy, setBusy] = useState(false);

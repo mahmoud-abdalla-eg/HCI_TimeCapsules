@@ -59,13 +59,13 @@ export async function albumRoutes(app, db, bad, readText, photoSizeLimit = 8 * 1
 
   function missing() {return bad('This photo book is unavailable.', 404);}
   async function findOwnerAlbum(req) {
-    const album = await albums.findOne({_id: req.params.id, ownerId: req.user._id});
+    const album = await albums.findOne({_id: req.params.id, ownerId: req.user._id, deletedAt: {$exists: false}});
     if (!album) throw missing();
     return album;
   }
   async function findSharedAlbum(req) {
     if (!/^[A-Za-z0-9_-]{24}$/.test(req.params.code)) throw missing();
-    const album = await albums.findOne({shareCode: req.params.code});
+    const album = await albums.findOne({shareCode: req.params.code, deletedAt: {$exists: false}});
     if (!album) throw missing();
     return album;
   }
@@ -87,7 +87,7 @@ export async function albumRoutes(app, db, bad, readText, photoSizeLimit = 8 * 1
 
   return function registerOwnerRoutes() {
     app.get('/api/albums', async (req, res) => {
-      const owned = await albums.find({ownerId: req.user._id}).sort({createdAt: -1}).toArray();
+      const owned = await albums.find({ownerId: req.user._id, deletedAt: {$exists: false}}).sort({createdAt: -1}).toArray();
       res.json(owned.map(album => ({
         id: album._id, title: album.title, count: album.photos.length,
         cover: album.photos[0] && (album.photos[0].src || '/api/albums/' + album._id + '/photos/' + album.photos[0].id),
@@ -105,6 +105,22 @@ export async function albumRoutes(app, db, bad, readText, photoSizeLimit = 8 * 1
     app.get('/api/albums/:id', async (req, res) => {
       const album = await findOwnerAlbum(req);
       res.json({...publicAlbum(album, '/api/albums/' + album._id + '/photos'), shareCode: album.shareCode});
+    });
+    app.patch('/api/albums/:id', async (req, res) => {
+      const album = await findOwnerAlbum(req);
+      const title = readText(req.body?.title, 'a photo book title', 72);
+      const description = readText(req.body?.description, 'a description', 240, false);
+      const updated = await albums.updateOne({_id: album._id, ownerId: req.user._id, deletedAt: {$exists: false}},
+        {$set: {title, description}});
+      if (!updated.matchedCount) throw bad('This photo book can no longer be changed.', 409);
+      res.sendStatus(204);
+    });
+    app.delete('/api/albums/:id', async (req, res) => {
+      const album = await findOwnerAlbum(req);
+      const updated = await albums.updateOne({_id: album._id, ownerId: req.user._id, deletedAt: {$exists: false}},
+        {$set: {deletedAt: new Date(), deletedBy: req.user._id}});
+      if (!updated.matchedCount) throw bad('This photo book can no longer be deleted.', 409);
+      res.sendStatus(204);
     });
     app.get('/api/albums/:id/photos/:photoId', async (req, res) => {
       await sendPhoto(await findOwnerAlbum(req), req, res);
