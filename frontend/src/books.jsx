@@ -128,7 +128,8 @@ export function RecentlyDeleted() {
   </div>;
 }
 
-export function DeleteAction({itemName, description, endpoint, onDeleted}) {
+export function ConfirmAction({itemName, description, endpoint, onDone, method = 'DELETE', label = 'Delete',
+  heading = 'Move to Recently deleted?', confirmLabel = 'Move to Recently deleted', restoreMessage = 'You can restore it later from Recently deleted.'}) {
   const dialog = useRef(null);
   const headingId = 'delete-heading-' + useId();
   const [busy, setBusy] = useState(false);
@@ -137,26 +138,26 @@ export function DeleteAction({itemName, description, endpoint, onDeleted}) {
     setBusy(true);
     setError('');
     try {
-      await api(endpoint, {method:'DELETE'});
+      await api(endpoint, {method});
       dialog.current.close();
-      await onDeleted();
+      await onDone();
     } catch (problem) {setError(problem.message);}
     finally {setBusy(false);}
   }
   return <>
-    <button type="button" className="outline danger" onClick={() => {
+    <button type="button" className="text-button danger-link" onClick={() => {
       setError('');
       dialog.current.showModal();
-    }}>Delete</button>
+    }}>{label}</button>
     <dialog ref={dialog} className="confirm-dialog" aria-labelledby={headingId}>
-      <h2 id={headingId}>Move to Recently deleted?</h2>
+      <h2 id={headingId}>{heading}</h2>
       <p><strong>{itemName}</strong> — {description}</p>
-      <p className="muted">You can restore it later from Recently deleted.</p>
+      {restoreMessage && <p className="muted">{restoreMessage}</p>}
       <Notice>{error}</Notice>
       <div className="row">
         <button type="button" className="outline" disabled={busy} onClick={() => dialog.current.close()}>Cancel</button>
         <button type="button" className="danger" disabled={busy} onClick={remove}>
-          {busy ? 'Moving…' : 'Move to Recently deleted'}
+          {busy ? 'Please wait…' : confirmLabel}
         </button>
       </div>
     </dialog>
@@ -186,8 +187,8 @@ function BookTools({book, onSaved, onDeleted}) {
         setError('');
         setEditing(value => !value);
       }}>{editing ? 'Cancel edit' : 'Edit book'}</button>
-      <DeleteAction itemName={book.title} description="The book and its envelopes will be moved to Recently deleted."
-        endpoint={'/books/' + book.id} onDeleted={onDeleted} />
+      <ConfirmAction itemName={book.title} description="The book and its envelopes will be moved to Recently deleted."
+        endpoint={'/books/' + book.id} onDone={onDeleted} />
     </div>
     {editing && <form className="panel form" onSubmit={save}>
       <label>Book title<input value={title} onChange={event => setTitle(event.target.value)} required maxLength="72" /></label>
@@ -282,8 +283,8 @@ function Envelope({entry, book, reader, canEdit, onSaved}) {
             setError('');
             setEditing(value => !value);
           }}>{editing ? 'Cancel edit' : 'Edit'}</button>
-          <DeleteAction itemName={entry.title} description="This envelope and its messages will be moved to Recently deleted."
-            endpoint={'/books/' + book.id + '/envelopes/' + entry.id} onDeleted={onSaved} />
+          <ConfirmAction itemName={entry.title} description="This envelope and its messages will be moved to Recently deleted."
+            endpoint={'/books/' + book.id + '/envelopes/' + entry.id} onDone={onSaved} />
         </>}
         {entry.locked ? <span className="status">Sealed</span> : <button type="button" className="outline" aria-expanded={open}
           aria-label={(open ? 'Close ' : 'Open ') + entry.title} onClick={() => setOpen(!open)}>{open ? 'Close' : 'Open envelope'}</button>}

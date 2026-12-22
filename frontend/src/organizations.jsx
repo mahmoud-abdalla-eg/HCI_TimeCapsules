@@ -1,6 +1,7 @@
 import {useState} from 'react';
 import {Link} from 'react-router-dom';
 import {Header, Notice, post, useWorkspace} from './workspace';
+import {ConfirmAction} from './books';
 
 function AddMember({group}) {
   const {workspace, refresh} = useWorkspace();
@@ -70,7 +71,14 @@ export function Organizations() {
       {workspace.organizations.map(group => {
         const books = workspace.books.filter(book => book.organizationId === group.id);
         return <article className="panel form" key={group.id}>
-          <h2>{group.name}</h2>
+          <div className="organization-card-header">
+            <h2>{group.name}</h2>
+            {group.ownerId !== workspace.user.id && <ConfirmAction itemName={group.name}
+              description="You will leave this organization. Books you own or contribute to will stay in your account."
+              endpoint={'/organizations/' + group.id + '/members/me'} method="DELETE"
+              label="Leave organization" heading="Leave this organization?" confirmLabel="Leave organization"
+              restoreMessage="You can be invited back by the organization owner." onDone={refresh} />}
+          </div>
           <dl className="details"><dt>Members</dt><dd>{group.members.map(name).join(', ')}</dd></dl>
           <div><h3>Books</h3>{books.length ? <ul className="book-links">{books.map(book => <li key={book.id}>
             <Link to={'/book/' + book.id}>{book.title}</Link>

@@ -2,7 +2,7 @@ import {useEffect, useRef, useState} from 'react';
 import {Link, useNavigate, useParams} from 'react-router-dom';
 import {api, Brand, Header, Notice, post, useWorkspace} from './workspace';
 import {downloadPhotoArchive} from './photo-download';
-import {DeleteAction} from './books';
+import {ConfirmAction} from './books';
 
 function useAlbumRequest(path) {
   const [result, setResult] = useState(null);
@@ -28,12 +28,12 @@ export function AlbumLibrary() {
           <p className="eyebrow">Photo album</p>
           <h2><Link to={'/album/' + album.id}>{album.title}</Link></h2>
           <p className="muted">{album.count} {album.count === 1 ? 'photo' : 'photos'}</p>
-          <div className="album-tile-actions">
-            <DeleteAction itemName={album.title} description="This photo book and its photos will be moved to Recently deleted."
-              endpoint={'/albums/' + album.id} onDeleted={refresh} />
-          </div>
         </div>
-        {album.cover && <img src={album.cover} alt="" />}
+        <div className="album-tile-side">
+          {album.cover && <img src={album.cover} alt="" />}
+          <ConfirmAction itemName={album.title} description="This photo book and its photos will be moved to Recently deleted."
+            endpoint={'/albums/' + album.id} onDone={refresh} />
+        </div>
       </article>)}</div>
       : albums && <p className="panel muted">Start a photo book for a trip, a night out, or a family gathering.</p>}
   </section>;
@@ -277,8 +277,8 @@ function AlbumTools({album, refresh, onDeleted}) {
       }}>{showDetails ? 'Cancel edit' : 'Edit photo book'}</button>
       <button type="button" className="outline" disabled={!remainingPhotos || busy} aria-expanded={showPhoto} onClick={() => setShowPhoto(!showPhoto)}>Add photos</button>
       <button type="button" aria-expanded={showShare} onClick={() => setShowShare(!showShare)}>Share photo book</button>
-      <DeleteAction itemName={album.title} description="This photo book and its photos will be moved to Recently deleted."
-        endpoint={path} onDeleted={onDeleted} />
+      <ConfirmAction itemName={album.title} description="This photo book and its photos will be moved to Recently deleted."
+        endpoint={path} onDone={onDeleted} />
     </div>
     {showDetails && <form className="panel form" onSubmit={saveDetails}>
       <label>Photo book title<input value={title} onChange={event => setTitle(event.target.value)} required maxLength="72" /></label>

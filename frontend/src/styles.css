@@ -39,6 +39,8 @@ button.danger.outline { color: #7c3428; border-color: #ddc0b7; }
 button.danger.outline:hover:not(:disabled) { background: #f7ebe7; }
 button.danger:not(.outline) { background: #7c3428; border-color: #7c3428; }
 button.danger:not(.outline):hover:not(:disabled) { background: #61271e; }
+button.text-button.danger-link { color: #8c3428; font-size: .88rem; font-weight: 600; text-decoration: underline; text-underline-offset: .2em; }
+button.text-button.danger-link:hover:not(:disabled) { color: #61271e; background: none; }
 button:disabled { cursor: default; opacity: .55; }
 .text-button { min-height: 0; padding: 0; border: 0; color: var(--dark-green); background: none; text-decoration: underline; text-underline-offset: .18em; }
 .text-button:hover:not(:disabled) { color: #71482f; background: none; }
@@ -82,6 +84,8 @@ legend { font-size: .94rem; font-weight: 600; margin-bottom: 8px; }
 .details dd { margin: 4px 0 0; color: var(--muted); }
 .book-links { margin: 6px 0 0; padding-left: 1.2em; }
 .book-links li { margin: 4px 0; }
+.organization-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.organization-card-header h2 { margin-top: 0; }
 .back { display: inline-block; margin-bottom: 16px; }
 .book-page { max-width: 920px; margin: 0 auto; }
 .book-tools { display: grid; gap: 12px; margin: -8px 0 24px; }
@@ -116,8 +120,8 @@ legend { font-size: .94rem; font-weight: 600; margin-bottom: 8px; }
 .library-shelves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
 .library-stack { display: grid; gap: 12px; }
 .library-subheading { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-.album-tile { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-.album-tile-actions { margin-top: 10px; }
+.album-tile { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.album-tile-side { display: grid; justify-items: end; align-content: start; gap: 9px; flex: none; }
 .album-tile img { width: clamp(82px, 14vw, 144px); aspect-ratio: 4 / 3; flex: none; object-fit: cover; border-radius: 4px; }
 .book-tile h2 { overflow-wrap: anywhere; }
 .album-heading { max-width: 54ch; margin-bottom: 27px; }

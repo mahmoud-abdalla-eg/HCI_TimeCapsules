@@ -103,10 +103,15 @@ async function createApp(db, hosted) {
     if(!item)throw bad('Organization not found.',404);
     return item;
   }
+  async function organizationExists(id){
+    const item=isValidId(id)&&await organizations.findOne({_id:id});
+    if(!item)throw bad('Organization not found.',404);
+    return item;
+  }
   async function bookFor(id,userId){
     const item=isValidId(id)&&await books.findOne({_id:id});
     if(!item||item.deletedAt||!canAccess(item,userId))throw bad('Book not found.',404);
-    await organizationFor(item.organizationId,userId);
+    await organizationExists(item.organizationId);
     return item;
   }
   function requireEdit(item,userId){
@@ -143,7 +148,7 @@ async function createApp(db, hosted) {
     const item=await books.findOne({_id:req.params.id,deletedAt:{$type:'date'},
       $or:[{ownerId:userId},{contributors:userId}]});
     if(!item)throw bad('Deleted book not found.',404);
-    await organizationFor(item.organizationId,userId);
+    await organizationExists(item.organizationId);
     await books.updateOne({_id:item._id},{$unset:{deletedAt:'',deletedBy:''}});
     res.sendStatus(204);
   });
@@ -152,7 +157,7 @@ async function createApp(db, hosted) {
     const item=await books.findOne({_id:req.params.bookId,deletedAt:{$exists:false},
       $or:[{ownerId:userId},{contributors:userId}]});
     if(!item)throw bad('Book not found.',404);
-    await organizationFor(item.organizationId,userId);
+    await organizationExists(item.organizationId);
     if(!item.envelopes.some(envelope=>envelope.id===req.params.envelopeId&&envelope.deletedAt)) {
       throw bad('Deleted envelope not found.',404);
     }
@@ -163,7 +168,7 @@ async function createApp(db, hosted) {
   app.get('/api/workspace',async(req,res)=>{
     const id=req.user._id;
     const groups=await organizations.find({members:id}).toArray();
-    const owned=await books.find({deletedAt:{$exists:false},organizationId:{$in:groups.map(group=>group._id)},
+    const owned=await books.find({deletedAt:{$exists:false},
       $or:[{ownerId:id},{contributors:id},{recipientId:id,shared:true}]}).toArray();
     res.json({
       user:publicAccount(req.user),people:demoAccounts.map(publicAccount),today:dateKey(),
@@ -183,6 +188,13 @@ async function createApp(db, hosted) {
     if(group.ownerId!==req.user._id)throw bad('Only the organization owner can add members.',403);
     const [memberId]=await safeAccountIds([req.body?.memberId]);
     await organizations.updateOne({_id:group._id},{$addToSet:{members:memberId}});
+    res.sendStatus(204);
+  });
+  app.delete('/api/organizations/:id/members/me',async(req,res)=>{
+    const group=await organizations.findOne({_id:req.params.id,members:req.user._id});
+    if(!group)throw bad('Organization not found.',404);
+    if(group.ownerId===req.user._id)throw bad('The organization owner cannot leave it.',403);
+    await organizations.updateOne({_id:group._id},{$pull:{members:req.user._id}});
     res.sendStatus(204);
   });
   app.post('/api/books',async(req,res)=>{
