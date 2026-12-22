@@ -110,10 +110,14 @@ legend { font-size: .94rem; font-weight: 600; margin-bottom: 8px; }
 .album-heading > a { display: inline-block; margin-top: 3px; }
 .album-tools { display: grid; gap: 12px; margin-bottom: 24px; }
 .album-tools .panel { max-width: 620px; }
+.gallery-tools { display: grid; gap: 8px; margin: 0 0 16px; }
+.gallery-tools .text-button { min-height: 36px; }
 .album-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px 16px; }
 .album-grid figure { margin: 0; }
 .album-grid figcaption { padding: 6px 0 0; font-size: .9rem; color: var(--muted); overflow-wrap: anywhere; }
 .photo-credit { display: block; width: fit-content; margin-top: 3px; color: var(--muted); font-size: .75rem; }
+.photo-frame { position: relative; }
+.photo-select { position: absolute; top: 9px; left: 9px; display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; border: 1px solid #d9d2c6; border-radius: 5px; background: var(--paper); box-shadow: 0 1px 4px #26282226; font-size: .82rem; cursor: pointer; }
 .photo-button { display: block; width: 100%; padding: 0; border: 0; background: none; overflow: hidden; border-radius: 6px; }
 .photo-button img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
 .photo-dialog { width: min(900px, calc(100% - 26px)); max-height: 95vh; padding: 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); }

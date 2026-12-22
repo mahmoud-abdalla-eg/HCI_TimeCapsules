@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 import {Link, useNavigate, useParams} from 'react-router-dom';
 import {api, Brand, Header, Notice, post, useWorkspace} from './workspace';
+import {downloadPhotoArchive} from './photo-download';
 
 function useAlbumRequest(path) {
   const [result, setResult] = useState(null);
@@ -62,6 +63,11 @@ export function NewAlbum() {
 
 function Gallery({album}) {
   const [index, setIndex] = useState(0);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState([]);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState('');
+  const [downloadStatus, setDownloadStatus] = useState('');
   const dialog = useRef(null);
   const photos = album.photos;
   if (!photos.length) return <p className="panel muted">This photo book is empty.</p>;
@@ -73,12 +79,64 @@ function Gallery({album}) {
   function move(offset) {
     setIndex(i => (i + offset + photos.length) % photos.length);
   }
+  function togglePhoto(id) {
+    setSelected(current => current.includes(id) ? current.filter(photoId => photoId !== id) : [...current, id]);
+  }
+  async function download(photosToDownload, fromSelection = false) {
+    setDownloading(true);
+    setDownloadError('');
+    setDownloadStatus('Preparing the download…');
+    try {
+      await downloadPhotoArchive(photosToDownload, album.title);
+      setDownloadStatus(photosToDownload.length === photos.length ? 'All photos downloaded.' : photosToDownload.length + ' photos downloaded.');
+      if (fromSelection) {
+        setSelected([]);
+        setSelecting(false);
+      }
+    } catch (error) {
+      setDownloadStatus('');
+      setDownloadError(error.message || 'The photos could not be downloaded. Please try again.');
+    } finally {setDownloading(false);}
+  }
   return <>
+    <section className="gallery-tools" aria-label="Download photos">
+      <p className="muted">Download the whole book as a ZIP or choose only the photos you want.</p>
+      <div className="row">
+        <button type="button" className="outline" disabled={downloading} onClick={() => download(photos)}>
+          {downloading ? 'Preparing…' : 'Download all photos'}
+        </button>
+        <button type="button" className="outline" aria-pressed={selecting} onClick={() => {
+          setSelecting(value => !value);
+          setSelected([]);
+          setDownloadError('');
+          setDownloadStatus('');
+        }}>{selecting ? 'Cancel selection' : 'Select photos'}</button>
+        {selecting && <>
+          <button type="button" className="text-button" onClick={() => setSelected(
+            selected.length === photos.length ? [] : photos.map(photo => photo.id))}>
+            {selected.length === photos.length ? 'Clear selection' : 'Select all'}
+          </button>
+          <button type="button" disabled={downloading || !selected.length} onClick={() => download(
+            photos.filter(photo => selected.includes(photo.id)), true)}>
+            Download selected ({selected.length})
+          </button>
+        </>}
+      </div>
+      <Notice>{downloadError}</Notice>
+      {downloadStatus && <p role="status" className="muted">{downloadStatus}</p>}
+    </section>
     <div className="album-grid">
       {photos.map((photo, i) => <figure key={photo.id}>
-        <button type="button" className="photo-button" onClick={() => open(i)} aria-label={'View photo ' + (i + 1) + (photo.caption ? ', ' + photo.caption : '')}>
+        <div className="photo-frame">
+          <button type="button" className="photo-button" onClick={() => selecting ? togglePhoto(photo.id) : open(i)}
+            aria-label={(selecting ? (selected.includes(photo.id) ? 'Deselect photo ' : 'Select photo ') : 'View photo ') + (i + 1) + (photo.caption ? ', ' + photo.caption : '')}>
           <img src={photo.src} alt={photo.alt} loading={i > 2 ? 'lazy' : 'eager'} />
-        </button>
+          </button>
+          {selecting && <label className="photo-select">
+            <input type="checkbox" checked={selected.includes(photo.id)} onChange={() => togglePhoto(photo.id)} />
+            <span>Select</span>
+          </label>}
+        </div>
         {(photo.caption || photo.credit) && <figcaption>
           {photo.caption}
           {photo.credit && <a className="photo-credit" href={photo.credit.url} target="_blank" rel="noreferrer">
