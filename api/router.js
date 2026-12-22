@@ -4,6 +4,12 @@ export const config = {api:{bodyParser:false}};
 let connection;
 
 export default async function handler(req, res) {
+  const rewrittenUrl = new URL(req.url, 'http://vercel.local');
+  const route = rewrittenUrl.searchParams.get('path');
+  if (!route) return res.status(404).json({error:'This endpoint does not exist.'});
+  rewrittenUrl.searchParams.delete('path');
+  req.url = '/api/' + route + (rewrittenUrl.search ? '?' + rewrittenUrl.searchParams.toString() : '');
+
   if (!process.env.MONGODB_URI) {
     return res.status(503).json({error:'TimeCapsules is waiting for its database connection.'});
   }
