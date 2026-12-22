@@ -10,3 +10,4 @@ dist/
 /Figma Prototype/
 *.fig
 *.jam
+.vercel/

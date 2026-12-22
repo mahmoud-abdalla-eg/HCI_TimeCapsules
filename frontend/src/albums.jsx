@@ -120,6 +120,10 @@ function AlbumTools({album, refresh}) {
   async function savePhoto(event) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    if (import.meta.env.VITE_TIMECAPSULES_HOSTED === '1' && data.get('photo')?.size > 4 * 1024 * 1024) {
+      setError('Choose a photo under 4 MB.');
+      return;
+    }
     setBusy(true);
     setError('');
     setStatus('');

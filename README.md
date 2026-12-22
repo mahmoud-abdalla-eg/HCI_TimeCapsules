@@ -34,6 +34,12 @@ The app supports one photo and one voice note per contribution. Photos can be up
 
 Books, organization memberships, and attachments are stored in local MongoDB.
 
+## Hosted demo
+
+The repository root is configured for Vercel. Connect a MongoDB Atlas database to the Vercel project using the server-side `MONGODB_URI` environment variable. The hosted demo uses the `timecapsules` database by default. Set `MONGODB_DB` only to choose a different database on the same cluster. The first API request creates the fictional demo data.
+
+The hosted demo accepts up to 4 MB per photo book upload and up to 4 MB combined per envelope message. Local uploads use the limits listed above.
+
 ## Project folders
 
 - [frontend](frontend) contains the Vite and React website.

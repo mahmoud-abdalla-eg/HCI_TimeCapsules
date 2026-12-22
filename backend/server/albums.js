@@ -27,7 +27,7 @@ function publicAlbum(album, root) {
   };
 }
 
-export async function albumRoutes(app, db, bad, readText) {
+export async function albumRoutes(app, db, bad, readText, photoSizeLimit = 8 * 1024 * 1024) {
   const albums = db.collection('albums');
   const files = db.collection('albumPhotos');
   await albums.createIndex({shareCode: 1}, {unique: true, sparse: true});
@@ -54,7 +54,7 @@ export async function albumRoutes(app, db, bad, readText) {
   );
   const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
   const upload = multer({
-    storage: multer.memoryStorage(), limits: {fileSize: 8 * 1024 * 1024, files: 1, fields: 1, fieldSize: 1000},
+    storage: multer.memoryStorage(), limits: {fileSize: photoSizeLimit, files: 1, fields: 1, fieldSize: 1000},
   }).single('photo');
 
   function missing() {return bad('This photo book is unavailable.', 404);}

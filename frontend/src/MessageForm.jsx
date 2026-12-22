@@ -1,6 +1,8 @@
 import {useEffect, useRef, useState} from 'react';
 import {Notice, post} from './workspace';
 
+const hosted = import.meta.env.VITE_TIMECAPSULES_HOSTED === '1';
+const megabyte = 1024 * 1024;
 const photoTypes = 'image/jpeg,image/png,image/webp,image/gif';
 const voiceTypes = 'audio/aac,audio/mp4,audio/mpeg,audio/ogg,audio/wav,audio/webm,audio/x-m4a,audio/x-wav';
 
@@ -78,7 +80,7 @@ export function MessageForm({path, onSaved, onCancel}) {
     const file = event.target.files[0];
     event.target.value = '';
     if (!file) return;
-    if (file.size > limit * 1024 * 1024) {
+    if (file.size > limit * megabyte) {
       setError('Choose a file under ' + limit + ' MB.');
       return;
     }
@@ -88,6 +90,10 @@ export function MessageForm({path, onSaved, onCancel}) {
   async function submit(event) {
     event.preventDefault();
     if (recording || permission) return;
+    if (hosted && (photo?.size ?? 0) + (voice?.size ?? 0) > 4 * megabyte) {
+      setError('Keep the photo and voice note under 4 MB combined.');
+      return;
+    }
     const data = new FormData(event.currentTarget);
     if (photo) data.set('photo', photo);
     if (voice) data.set('voice', voice);
@@ -108,7 +114,7 @@ export function MessageForm({path, onSaved, onCancel}) {
     </select></label>
     <div className="attachment-fields">
       <div>
-        <label>Photo<input type="file" accept={photoTypes} onChange={event => selectFile(event, setPhoto, 10)} /></label>
+        <label>Photo<input type="file" accept={photoTypes} onChange={event => selectFile(event, setPhoto, hosted ? 4 : 10)} /></label>
         {photo && <div className="attachment-preview">
           {photoUrl && <img src={photoUrl} alt="Selected photo" />}
           <button type="button" className="text-button" onClick={() => setPhoto(null)}>Remove photo</button>
@@ -116,7 +122,7 @@ export function MessageForm({path, onSaved, onCancel}) {
         </div>}
       </div>
       <div>
-        <label>Voice note<input type="file" accept={voiceTypes} disabled={recording} onChange={event => selectFile(event, setVoice, 15)} /></label>
+        <label>Voice note<input type="file" accept={voiceTypes} disabled={recording} onChange={event => selectFile(event, setVoice, hosted ? 4 : 15)} /></label>
         <button type="button" className="outline record" disabled={permission || busy} onClick={record}>
           {recording ? 'Stop recording' : permission ? 'Waiting for permission…' : 'Record voice note'}
         </button>
