@@ -21,14 +21,14 @@ function AddMember({group}) {
     } catch (problem) {setError(problem.message);}
     finally {setBusy(false);}
   }
-  return <form className="form" onSubmit={submit}>
+  return <section className="organization-add-member"><form className="form" onSubmit={submit}>
     <label>Add a demo member<select required value={memberId} onChange={event => setMemberId(event.target.value)}>
       <option value="">Choose a person</option>
       {people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
     </select></label>
     <Notice>{error}</Notice>
     <div><button className="outline" disabled={busy}>Add member</button></div>
-  </form>;
+  </form></section>;
 }
 
 export function Organizations() {
@@ -70,19 +70,25 @@ export function Organizations() {
     <div className="card-grid">
       {workspace.organizations.map(group => {
         const books = workspace.books.filter(book => book.organizationId === group.id);
-        return <article className="panel form" key={group.id}>
+        return <article className="panel organization-card" key={group.id}>
           <div className="organization-card-header">
-            <h2>{group.name}</h2>
+            <div><p className="eyebrow">Organization</p><h2>{group.name}</h2></div>
             {group.ownerId !== workspace.user.id && <ConfirmAction itemName={group.name}
               description="You will leave this organization. Books you own or contribute to will stay in your account."
               endpoint={'/organizations/' + group.id + '/members/me'} method="DELETE"
               label="Leave organization" heading="Leave this organization?" confirmLabel="Leave organization"
               restoreMessage="You can be invited back by the organization owner." onDone={refresh} />}
           </div>
-          <dl className="details"><dt>Members</dt><dd>{group.members.map(name).join(', ')}</dd></dl>
-          <div><h3>Books</h3>{books.length ? <ul className="book-links">{books.map(book => <li key={book.id}>
+          <section className="organization-section">
+            <div className="organization-section-heading"><h3>Members</h3><span>{group.members.length}</span></div>
+            <ul className="organization-members">{group.members.map(id => <li key={id}>{name(id)}</li>)}</ul>
+          </section>
+          <section className="organization-section">
+            <div className="organization-section-heading"><h3>Books</h3><span>{books.length}</span></div>
+            {books.length ? <ul className="book-links">{books.map(book => <li key={book.id}>
             <Link to={'/book/' + book.id}>{book.title}</Link>
-          </li>)}</ul> : <p className="muted">No books to show here yet.</p>}</div>
+          </li>)}</ul> : <p className="muted">No books to show here yet.</p>}
+          </section>
           <AddMember group={group} />
         </article>;
       })}

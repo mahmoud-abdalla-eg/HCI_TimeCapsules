@@ -84,8 +84,22 @@ legend { font-size: .94rem; font-weight: 600; margin-bottom: 8px; }
 .details dd { margin: 4px 0 0; color: var(--muted); }
 .book-links { margin: 6px 0 0; padding-left: 1.2em; }
 .book-links li { margin: 4px 0; }
+.organization-card { display: grid; align-content: start; gap: 17px; }
 .organization-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
-.organization-card-header h2 { margin-top: 0; }
+.organization-card-header .eyebrow { margin: 0 0 4px; }
+.organization-card-header h2 { margin: 0; }
+.organization-section { border-top: 1px solid var(--line); padding-top: 13px; }
+.organization-section-heading { display: flex; align-items: center; gap: 8px; }
+.organization-section-heading h3 { margin: 0; }
+.organization-section-heading span { min-width: 23px; padding: 2px 7px; border-radius: 999px; background: #f2efe7; color: var(--muted); text-align: center; font-size: .78rem; }
+.organization-members { display: flex; flex-wrap: wrap; gap: 7px; list-style: none; margin: 11px 0 0; padding: 0; }
+.organization-members li { padding: 5px 9px; border-radius: 999px; background: #f2efe7; font-size: .88rem; }
+.organization-section .book-links { display: grid; gap: 8px; margin: 11px 0 0; padding: 0; list-style: none; }
+.organization-section .book-links li { margin: 0; }
+.organization-section .book-links a { display: block; padding: 9px 11px; border: 1px solid var(--line); border-radius: 5px; background: #fffdfa; }
+.organization-section > p { margin-top: 10px; }
+.organization-add-member { border-top: 1px solid var(--line); padding-top: 14px; }
+.organization-add-member .form { gap: 11px; }
 .back { display: inline-block; margin-bottom: 16px; }
 .book-page { max-width: 920px; margin: 0 auto; }
 .book-tools { display: grid; gap: 12px; margin: -8px 0 24px; }
