@@ -169,7 +169,9 @@ function AlbumTools({album, refresh}) {
   const [status, setStatus] = useState('');
   const [updatedCode, setUpdatedCode] = useState(undefined);
   const input = useRef(null);
+  const photoInput = useRef(null);
   const path = '/albums/' + album.id;
+  const remainingPhotos = Math.max(0, 36 - album.photos.length);
   const code = updatedCode === undefined ? album.shareCode : updatedCode;
   const sharePath = code ? '#/shared-album/' + code : '';
   const shareURL = sharePath && new URL(sharePath, window.location.href).href;
@@ -178,19 +180,43 @@ function AlbumTools({album, refresh}) {
   async function savePhoto(event) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    if (import.meta.env.VITE_TIMECAPSULES_HOSTED === '1' && data.get('photo')?.size > 4 * 1024 * 1024) {
-      setError('Choose a photo under 4 MB.');
+    const photos = data.getAll('photos').filter(file => file instanceof File && file.size);
+    if (!photos.length) {
+      setError('Choose at least one photo.');
+      return;
+    }
+    if (photos.length > remainingPhotos) {
+      setError('This book has room for ' + remainingPhotos + ' more ' + (remainingPhotos === 1 ? 'photo.' : 'photos.') + ' Remove some files and try again.');
+      return;
+    }
+    const fileLimit = import.meta.env.VITE_TIMECAPSULES_HOSTED === '1' ? 4 : 8;
+    if (photos.some(file => file.size > fileLimit * 1024 * 1024)) {
+      setError('Keep each photo under ' + fileLimit + ' MB.');
       return;
     }
     setBusy(true);
     setError('');
-    setStatus('');
+    let uploaded = 0;
     try {
-      await post(path + '/photos', data);
+      for (const [index, photo] of photos.entries()) {
+        setStatus('Uploading photo ' + (index + 1) + ' of ' + photos.length + '…');
+        const item = new FormData();
+        item.append('photo', photo);
+        item.append('caption', data.get('caption') || '');
+        await post(path + '/photos', item);
+        uploaded++;
+      }
       setShowPhoto(false);
-      setStatus('Photo added.');
+      setStatus(uploaded + (uploaded === 1 ? ' photo added.' : ' photos added.'));
       refresh();
-    } catch (error) {setError(error.message);}
+    } catch (error) {
+      if (photoInput.current) photoInput.current.value = '';
+      setStatus('');
+      setError(uploaded
+        ? 'Added ' + uploaded + ' of ' + photos.length + ' photos. Choose the remaining photos and try again. ' + error.message
+        : error.message);
+      if (uploaded) refresh();
+    }
     finally {setBusy(false);}
   }
   async function updateLink() {
@@ -221,14 +247,15 @@ function AlbumTools({album, refresh}) {
   }
   return <div className="album-tools">
     <div className="row">
-      <button type="button" className="outline" aria-expanded={showPhoto} onClick={() => setShowPhoto(!showPhoto)}>Add photo</button>
+      <button type="button" className="outline" disabled={!remainingPhotos || busy} aria-expanded={showPhoto} onClick={() => setShowPhoto(!showPhoto)}>Add photos</button>
       <button type="button" aria-expanded={showShare} onClick={() => setShowShare(!showShare)}>Share photo book</button>
     </div>
     {showPhoto && <form className="panel form" onSubmit={savePhoto}>
-      <label>Photo<input name="photo" type="file" accept="image/jpeg,image/png,image/webp" required /></label>
+      <label>Photos<input ref={photoInput} name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple required disabled={!remainingPhotos || busy} /></label>
+      <p className="muted">Choose several at once. {remainingPhotos} {remainingPhotos === 1 ? 'spot' : 'spots'} left in this book.</p>
       <label>Caption <span className="muted">Optional</span><input name="caption" maxLength="160" /></label>
       {code && <p className="muted">People with the current link will see this photo.</p>}
-      <div><button disabled={busy}>Save photo</button></div>
+      <div><button disabled={busy || !remainingPhotos}>{busy ? 'Uploading…' : 'Save photos'}</button></div>
     </form>}
     {showShare && <section className="panel form" aria-label="Sharing">
       <p>Anyone with the link can open the photo book without signing in.</p>
