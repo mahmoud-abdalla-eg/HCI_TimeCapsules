@@ -102,7 +102,8 @@ legend { font-size: .94rem; font-weight: 600; margin-bottom: 8px; }
 .organization-add-member .form { gap: 11px; }
 .back { display: inline-block; margin-bottom: 16px; }
 .book-page { max-width: 920px; margin: 0 auto; }
-.book-tools { display: grid; gap: 12px; margin: -8px 0 24px; }
+.book-tools { display: grid; gap: 12px; margin: 0 0 24px; }
+.draft-tools + .book-tools { margin-top: 16px; }
 .book-tools form { max-width: 620px; }
 .draft-tools .notice { grid-column: 1 / -1; }
 .envelopes { display: grid; gap: 12px; margin-top: 26px; }
@@ -163,6 +164,7 @@ legend { font-size: .94rem; font-weight: 600; margin-bottom: 8px; }
   .top-inner { flex-wrap: wrap; gap: 10px 20px; }
   nav { order: 3; width: 100%; gap: 16px; overflow: auto; }
   .landing, .page { padding: 36px 20px 55px; }
+  .draft-tools .attachment-fields { grid-template-columns: 1fr; }
 }
 @media (max-width: 740px) {
   .library-shelves { grid-template-columns: 1fr; }

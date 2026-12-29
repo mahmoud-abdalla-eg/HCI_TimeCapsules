@@ -17,13 +17,11 @@ function usePreview(file) {
   return url;
 }
 
-export function MessageForm({path, onSaved, onCancel}) {
+export function useMessageAttachments(setError) {
   const [photo, setPhoto] = useState(null);
   const [voice, setVoice] = useState(null);
   const [recording, setRecording] = useState(false);
   const [permission, setPermission] = useState(false);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
   const recorder = useRef(null);
   const mounted = useRef(true);
   const photoUrl = usePreview(photo);
@@ -87,27 +85,25 @@ export function MessageForm({path, onSaved, onCancel}) {
     setError('');
     setFile(file);
   }
-  async function submit(event) {
-    event.preventDefault();
-    if (recording || permission) return;
+  function reset() {
+    setPhoto(null);
+    setVoice(null);
+  }
+  function appendTo(data) {
     if (hosted && (photo?.size ?? 0) + (voice?.size ?? 0) > 4 * megabyte) {
-      setError('Keep the photo and voice note under 4 MB combined.');
-      return;
+      return 'Keep the photo and voice note under 4 MB combined.';
     }
-    const data = new FormData(event.currentTarget);
     if (photo) data.set('photo', photo);
     if (voice) data.set('voice', voice);
-    setError('');
-    setBusy(true);
-    try {
-      await post(path, data);
-      onSaved();
-    } catch (problem) {setError(problem.message);}
-    finally {setBusy(false);}
+    return '';
   }
-  return <form className="form write-form" onSubmit={submit}>
-    <h3>Write a message</h3>
-    <label>Message<textarea name="body" rows="4" maxLength="1000" /></label>
+  return {photo, setPhoto, voice, setVoice, recording, permission, photoUrl, voiceUrl, record, selectFile, reset, appendTo};
+}
+
+export function MessageFields({attachments, busy, rows = 4, label = 'Message', hint = '', placeholder = ''}) {
+  const {photo, setPhoto, voice, setVoice, recording, permission, photoUrl, voiceUrl, record, selectFile} = attachments;
+  return <>
+    <label>{label}{hint && <> <span className="muted">{hint}</span></>}<textarea name="body" rows={rows} maxLength="1000" placeholder={placeholder} /></label>
     <label>Who can read it?<select name="audience">
       <option value="group">Book members and recipient</option>
       <option value="private">Only me and the recipient</option>
@@ -133,8 +129,35 @@ export function MessageForm({path, onSaved, onCancel}) {
         </div>}
       </div>
     </div>
+  </>;
+}
+
+export function MessageForm({path, onSaved, onCancel}) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const attachments = useMessageAttachments(setError);
+  async function submit(event) {
+    event.preventDefault();
+    if (attachments.recording || attachments.permission) return;
+    const data = new FormData(event.currentTarget);
+    const sizeError = attachments.appendTo(data);
+    if (sizeError) {
+      setError(sizeError);
+      return;
+    }
+    setError('');
+    setBusy(true);
+    try {
+      await post(path, data);
+      onSaved();
+    } catch (problem) {setError(problem.message);}
+    finally {setBusy(false);}
+  }
+  return <form className="form write-form" onSubmit={submit}>
+    <h3>Write a message</h3>
+    <MessageFields attachments={attachments} busy={busy} />
     <Notice>{error}</Notice>
-    <div className="row"><button disabled={busy || recording || permission}>{busy ? 'Saving…' : 'Save message'}</button>
+    <div className="row"><button disabled={busy || attachments.recording || attachments.permission}>{busy ? 'Saving…' : 'Save message'}</button>
       <button type="button" className="outline" disabled={busy} onClick={onCancel}>Cancel</button></div>
   </form>;
 }

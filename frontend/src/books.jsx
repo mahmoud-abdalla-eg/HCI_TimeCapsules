@@ -1,7 +1,7 @@
 import {useEffect, useId, useRef, useState} from 'react';
 import {Link, useNavigate, useParams, useSearchParams} from 'react-router-dom';
 import {api, Header, Notice, post, useWorkspace} from './workspace';
-import {MessageForm} from './MessageForm';
+import {MessageFields, MessageForm, useMessageAttachments} from './MessageForm';
 
 export function NewBook() {
   const {workspace, name, organization, refresh} = useWorkspace();
@@ -203,47 +203,73 @@ function DraftTools({book, onSaved}) {
   const {name, organization, workspace} = useWorkspace();
   const [type, setType] = useState('prompt');
   const [memberId, setMemberId] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [envelopeError, setEnvelopeError] = useState('');
+  const [envelopeBusy, setEnvelopeBusy] = useState(false);
+  const [contributorError, setContributorError] = useState('');
+  const [contributorBusy, setContributorBusy] = useState(false);
+  const attachments = useMessageAttachments(setEnvelopeError);
   const available = (organization(book.organizationId)?.members || []).filter(id =>
     id !== book.ownerId && id !== book.recipientId && !book.contributors.includes(id));
   const path = '/books/' + book.id;
-  async function save(event, endpoint) {
+  async function addEnvelope(event) {
     event.preventDefault();
+    if (attachments.recording || attachments.permission) return;
     const form = event.currentTarget;
-    setBusy(true);
-    setError('');
+    const data = new FormData(form);
+    const sizeError = attachments.appendTo(data);
+    if (sizeError) {
+      setEnvelopeError(sizeError);
+      return;
+    }
+    setEnvelopeBusy(true);
+    setEnvelopeError('');
     try {
-      await post(path + endpoint, Object.fromEntries(new FormData(form)));
+      const created = await post(path + '/envelopes', data);
       form.reset();
-      setMemberId('');
+      attachments.reset();
       setType('prompt');
+      onSaved(created?.id);
+    } catch (problem) {setEnvelopeError(problem.message);}
+    finally {setEnvelopeBusy(false);}
+  }
+  async function inviteContributor(event) {
+    event.preventDefault();
+    setContributorBusy(true);
+    setContributorError('');
+    try {
+      await post(path + '/contributors', {memberId});
+      setMemberId('');
       onSaved();
-    } catch (problem) {setError(problem.message);}
-    finally {setBusy(false);}
+    } catch (problem) {setContributorError(problem.message);}
+    finally {setContributorBusy(false);}
   }
   return <div className="draft-tools">
-    <form className="panel form" onSubmit={event => save(event, '/envelopes')}>
+    <form className="panel form" onSubmit={addEnvelope}>
       <h2>Add an envelope</h2>
       <label>Title<input name="title" required maxLength="80" placeholder="Open when you miss home" /></label>
       <label>How it opens<select value={type} onChange={event => setType(event.target.value)}>
         <option value="prompt">Open when the moment feels right</option><option value="date">Open on a date</option>
       </select></label>
       {type === 'date' && <label>Opening date<input name="date" type="date" required min={workspace.today} /></label>}
-      <div><button disabled={busy}>Add envelope</button></div>
+      <MessageFields attachments={attachments} busy={envelopeBusy} rows={3} label="Message"
+        hint="Optional; you can add more messages later" placeholder="Write the first message for this envelope" />
+      <Notice>{envelopeError}</Notice>
+      <div><button disabled={envelopeBusy || attachments.recording || attachments.permission}>
+        {envelopeBusy ? 'Adding…' : 'Add envelope'}
+      </button></div>
     </form>
     <section className="panel form contributor-card">
       <h2>Contributors</h2>
       <p className="muted">{book.contributors.length ? book.contributors.map(name).join(', ') : 'No contributors invited yet.'}</p>
-      {available.length > 0 && <form className="form" onSubmit={event => save(event, '/contributors')}>
+      {available.length > 0 && <form className="form" onSubmit={inviteContributor}>
         <label>Invite a member<select name="memberId" required value={memberId} onChange={event => setMemberId(event.target.value)}>
           <option value="">Choose a member</option>
           {available.map(id => <option key={id} value={id}>{name(id)}</option>)}
         </select></label>
-        <div><button className="outline" disabled={busy}>Invite contributor</button></div>
+        <Notice>{contributorError}</Notice>
+        <div><button className="outline" disabled={contributorBusy}>Invite contributor</button></div>
       </form>}
     </section>
-    <Notice>{error}</Notice>
   </div>;
 }
 
@@ -251,9 +277,9 @@ function formatDate(date) {
   return new Date(date + 'T12:00:00Z').toLocaleDateString('en', {dateStyle: 'long', timeZone: 'UTC'});
 }
 
-function Envelope({entry, book, reader, canEdit, onSaved}) {
+function Envelope({entry, book, reader, canEdit, defaultOpen = false, onSaved}) {
   const {name, workspace} = useWorkspace();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [writing, setWriting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(entry.title);
@@ -274,8 +300,16 @@ function Envelope({entry, book, reader, canEdit, onSaved}) {
   }
   return <article className="panel envelope">
     <div className="envelope-header">
-      <div><h3>{entry.title}</h3><p className="muted">{entry.date ? 'Opens ' + formatDate(entry.date) : 'Open whenever you’re ready'}</p></div>
+      <div><h3>{entry.title}</h3><p className="muted">
+        {entry.date ? 'Opens ' + formatDate(entry.date) : 'Open whenever you’re ready'}
+        {!entry.locked && ' · ' + (entry.messages.length === 1 ? '1 message' : entry.messages.length + ' messages')}
+      </p></div>
       <div className="row">
+        {!reader && book.canContribute && !(open && writing) && <button type="button" className="outline" onClick={() => {
+          setEditing(false);
+          setOpen(true);
+          setWriting(true);
+        }}>Add message</button>}
         {canEdit && <>
           <button type="button" className="outline" aria-expanded={editing} onClick={() => {
             setTitle(entry.title);
@@ -287,7 +321,10 @@ function Envelope({entry, book, reader, canEdit, onSaved}) {
             endpoint={'/books/' + book.id + '/envelopes/' + entry.id} onDone={onSaved} />
         </>}
         {entry.locked ? <span className="status">Sealed</span> : <button type="button" className="outline" aria-expanded={open}
-          aria-label={(open ? 'Close ' : 'Open ') + entry.title} onClick={() => setOpen(!open)}>{open ? 'Close' : 'Open envelope'}</button>}
+          aria-label={(open ? 'Close ' : 'Open ') + entry.title} onClick={() => {
+            if (open) setWriting(false);
+            setOpen(!open);
+          }}>{open ? 'Close' : 'Open envelope'}</button>}
       </div>
     </div>
     {editing && <form className="envelope-edit form" onSubmit={save}>
@@ -354,6 +391,7 @@ export function Book() {
   const {workspace, name, organization, refresh} = useWorkspace();
   const [result, setResult] = useState({});
   const [revision, setRevision] = useState(0);
+  const [openedEnvelopeId, setOpenedEnvelopeId] = useState('');
   const path = '/books/' + id + (preview ? '?preview=1' : '');
   useEffect(() => {
     const controller = new AbortController();
@@ -362,7 +400,8 @@ export function Book() {
     });
     return () => controller.abort();
   }, [path, revision]);
-  function updated() {
+  function updated(createdId) {
+    if (createdId) setOpenedEnvelopeId(createdId);
     setRevision(number => number + 1);
     refresh().catch(() => {});
   }
@@ -395,7 +434,7 @@ export function Book() {
       <section className="envelopes">
         <h2>Envelopes</h2>
         {book.envelopes.length ? book.envelopes.map(entry => <Envelope key={book.id + entry.id + (reader ? '-reader' : '-editor')}
-          entry={entry} book={book} reader={reader} canEdit={editing} onSaved={updated} />)
+          entry={entry} book={book} reader={reader} canEdit={editing} defaultOpen={entry.id === openedEnvelopeId} onSaved={updated} />)
           : <p className="panel muted">No envelopes have been added yet.</p>}
       </section>
     </>}

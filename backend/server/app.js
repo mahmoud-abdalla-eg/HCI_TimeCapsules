@@ -52,10 +52,36 @@ async function createApp(db, hosted) {
     return Number.isFinite(parsed.valueOf())&&parsed.toISOString().slice(0,10)===date&&date>=dateKey();
   }
   const hostedUploadLimit=4*1024*1024;
-  const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:hosted?hostedUploadLimit:15*1024*1024,files:2,fields:3,fieldSize:4000}})
-    .fields([{name:'photo',maxCount:1},{name:'voice',maxCount:1}]);
+  const uploadFields=[{name:'photo',maxCount:1},{name:'voice',maxCount:1}];
+  const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:hosted?hostedUploadLimit:15*1024*1024,files:2,fields:3,fieldSize:8192}})
+    .fields(uploadFields);
+  const envelopeUpload=multer({storage:multer.memoryStorage(),limits:{fileSize:hosted?hostedUploadLimit:15*1024*1024,files:2,fields:6,fieldSize:8192}})
+    .fields(uploadFields);
+  const maybeUpload=(req,res,next)=>req.is('multipart/form-data')?envelopeUpload(req,res,next):next();
   const photoTypes=new Set(['image/jpeg','image/png','image/webp','image/gif']);
   const audioTypes=new Set(['audio/aac','audio/mp4','audio/mpeg','audio/ogg','audio/wav','audio/webm','audio/x-m4a','audio/x-wav']);
+  function prepareMessage(req,{bookId,envelopeId,optional=false}){
+    const body=string(req.body?.body,'a message',1000,false);
+    const files=[['photo',req.files?.photo?.[0]],['voice',req.files?.voice?.[0]]].filter(([,file])=>file);
+    if(!files.length&&!body){
+      if(optional)return null;
+      throw bad('Write a message or add an attachment.');
+    }
+    const audience=req.body?.audience??(optional?'group':undefined);
+    if(!['group','private'].includes(audience))throw bad('Choose who can read the message.');
+    if(hosted&&files.reduce((bytes,[,file])=>bytes+file.size,0)>hostedUploadLimit){
+      throw bad('Keep the photo and voice note under 4 MB combined.',413);
+    }
+    const id=randomUUID();
+    const media=files.map(([kind,file])=>{
+      const types=kind==='photo'?photoTypes:audioTypes;
+      if(!types.has(file.mimetype)||!file.size||(kind==='photo'&&file.size>10*1024*1024))throw bad('Choose a supported image or audio file within the size limit.');
+      return {_id:randomUUID(),bookId,envelopeId,messageId:id,
+        kind,type:file.mimetype,bytes:file.buffer,caption:kind==='photo'?string(req.body?.caption,'a photo description',180,false):''};
+    });
+    const note={id,authorId:req.user._id,body,audience,media:media.map(asset=>({id:asset._id,kind:asset.kind,caption:asset.caption}))};
+    return {note,media};
+  }
 
   app.disable('x-powered-by');
   app.use('/api',(req,res,next)=>{
@@ -241,15 +267,27 @@ async function createApp(db, hosted) {
     if(!updated.matchedCount)throw bad('This book has already been shared.',409);
     res.sendStatus(204);
   });
-  app.post('/api/books/:id/envelopes',async(req,res)=>{
-    const item=await bookFor(req.params.id,req.user._id);
-    requireEdit(item,req.user._id);
+  app.post('/api/books/:id/envelopes',async(req,_res,next)=>{
+    req.book=await bookFor(req.params.id,req.user._id);
+    requireEdit(req.book,req.user._id);
+    next();
+  },maybeUpload,async(req,res)=>{
+    const title=string(req.body?.title,'an envelope title',80);
     const date=string(req.body?.date,'an opening date',10,false);
     if(!validDate(date))throw bad('Pick a valid opening date today or later.');
-    const entry={id:randomUUID(),title:string(req.body?.title,'an envelope title',80),date,messages:[]};
-    const updated=await books.updateOne({_id:item._id,shared:false},{$push:{envelopes:entry}});
-    if(!updated.matchedCount)throw bad('This book has already been shared.',409);
-    res.status(201).json({id:entry.id});
+    const envelopeId=randomUUID();
+    const firstMessage=prepareMessage(req,{bookId:req.book._id,envelopeId,optional:true});
+    const media=firstMessage?.media||[];
+    try {
+      if(media.length)await attachments.insertMany(media);
+      const entry={id:envelopeId,title,date,messages:firstMessage?[firstMessage.note]:[]};
+      const updated=await books.updateOne({_id:req.book._id,shared:false},{$push:{envelopes:entry}});
+      if(!updated.matchedCount)throw bad('This book has already been shared.',409);
+    } catch(error) {
+      if(media.length)await attachments.deleteMany({_id:{$in:media.map(asset=>asset._id)}});
+      throw error;
+    }
+    res.status(201).json({id:envelopeId});
   });
   app.patch('/api/books/:id/envelopes/:envelopeId',async(req,res)=>{
     const item=await bookFor(req.params.id,req.user._id);
@@ -277,24 +315,9 @@ async function createApp(db, hosted) {
     if(!req.book.envelopes.some(entry=>entry.id===req.params.envelopeId&&!entry.deletedAt))throw bad('Envelope not found.',404);
     next();
   },upload,async(req,res)=>{
-    const body=string(req.body?.body,'a message',1000,false);
-    const audience=req.body?.audience;
-    if(!['group','private'].includes(audience))throw bad('Choose who can read the message.');
-    const files=[['photo',req.files?.photo?.[0]],['voice',req.files?.voice?.[0]]].filter(([,file])=>file);
-    if(!files.length&&!body)throw bad('Write a message or add an attachment.');
-    if(hosted&&files.reduce((bytes,[,file])=>bytes+file.size,0)>hostedUploadLimit) {
-      throw bad('Keep the photo and voice note under 4 MB combined.',413);
-    }
-    const id=randomUUID();
-    const media=files.map(([kind,file])=>{
-      const types=kind==='photo'?photoTypes:audioTypes;
-      if(!types.has(file.mimetype)||!file.size||(kind==='photo'&&file.size>10*1024*1024))throw bad('Choose a supported image or audio file within the size limit.');
-      return {_id:randomUUID(),bookId:req.book._id,envelopeId:req.params.envelopeId,messageId:id,
-        kind,type:file.mimetype,bytes:file.buffer,caption:kind==='photo'?string(req.body?.caption,'a photo description',180,false):''};
-    });
+    const {note,media}=prepareMessage(req,{bookId:req.book._id,envelopeId:req.params.envelopeId,optional:false});
     try {
       if(media.length)await attachments.insertMany(media);
-      const note={id,authorId:req.user._id,body,audience,media:media.map(asset=>({id:asset._id,kind:asset.kind,caption:asset.caption}))};
       const updated=await books.updateOne({_id:req.book._id,shared:false,
         envelopes:{$elemMatch:{id:req.params.envelopeId,deletedAt:{$exists:false}}}},{$push:{'envelopes.$.messages':note}});
       if(!updated.matchedCount)throw bad('This book was shared before the message could be saved.',409);
@@ -302,7 +325,7 @@ async function createApp(db, hosted) {
       if(media.length)await attachments.deleteMany({_id:{$in:media.map(asset=>asset._id)}});
       throw error;
     }
-    res.status(201).json({id});
+    res.status(201).json({id:note.id});
   });
   app.post('/api/books/:id/share',async(req,res)=>{
     const item=await bookFor(req.params.id,req.user._id);
