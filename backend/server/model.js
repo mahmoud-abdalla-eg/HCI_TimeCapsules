@@ -129,12 +129,16 @@ export const canDeleteMessage = (book, message, userId) =>
 export const canRead = (book, envelope, message, userId) =>
   book.recipientId === userId ? book.shared && !sealed(envelope) : message.authorId === userId || message.audience === 'group';
 export function summarize(book, userId) {
+  const activeEnvelopes = book.envelopes.filter(envelope => !envelope.deletedAt);
+  const written = activeEnvelopes.flatMap(envelope => envelope.messages).filter(message => message.authorId === userId).length;
+  const envelopesCreated = activeEnvelopes.filter(envelope => (envelope.authorId || book.ownerId) === userId).length;
+  const edited = Array.isArray(book.editedBy) && book.editedBy.includes(userId);
+  const contributed = book.recipientId !== userId
+    && (book.ownerId === userId || book.contributors.includes(userId) || written > 0 || envelopesCreated > 0 || edited);
   return {
     id:book._id,title:book.title,organizationId:book.organizationId,ownerId:book.ownerId,
     recipientId:book.recipientId,contributors:book.contributors,shared:book.shared,
-    envelopeCount:book.envelopes.filter(envelope=>!envelope.deletedAt).length,
-    written:book.envelopes.filter(envelope=>!envelope.deletedAt)
-      .flatMap(envelope=>envelope.messages).filter(message=>message.authorId===userId).length,
+    envelopeCount:activeEnvelopes.length,written,envelopesCreated,edited,contributed,
   };
 }
 export function bookDetails(book,userId,preview=false) {

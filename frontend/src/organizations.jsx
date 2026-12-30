@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {Link} from 'react-router-dom';
 import {api, Header, Notice, post, useWorkspace} from './workspace';
 import {ConfirmAction} from './books';
@@ -111,6 +111,7 @@ function OrganizationCard({group, books}) {
 
 export function Organizations() {
   const {workspace, refresh} = useWorkspace();
+  useEffect(() => {refresh().catch(() => {});}, [refresh]);
   const [visible, setVisible] = useState(false);
   const [title, setTitle] = useState('');
   const [members, setMembers] = useState([]);

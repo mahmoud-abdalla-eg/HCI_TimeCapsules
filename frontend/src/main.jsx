@@ -79,9 +79,14 @@ function SignIn() {
   </main>;
 }
 
-export function BookTile({book}) {
+export function BookTile({book, section}) {
   const {workspace, name, organization, refresh} = useWorkspace();
   const recipient = book.recipientId === workspace.user.id;
+  const role = book.ownerId === workspace.user.id ? 'Made by you' : 'Invited contributor';
+  const activity = book.written > 0
+    ? book.written + (book.written === 1 ? ' message written' : ' messages written')
+    : book.edited ? 'Edited'
+      : book.ownerId !== workspace.user.id ? 'Invited to contribute' : '';
   return <article className="panel book-tile">
     <div className="book-tile-header">
       <div>
@@ -93,23 +98,26 @@ export function BookTile({book}) {
         endpoint={'/books/' + book.id} onDone={refresh} />}
     </div>
     <p>{recipient ? 'From ' + name(book.ownerId) : 'For ' + name(book.recipientId)}</p>
-    <p className="tile-meta">{book.envelopeCount} {book.envelopeCount === 1 ? 'envelope' : 'envelopes'} · {book.shared ? 'Shared' : 'Draft'}</p>
+    <p className="tile-meta">{book.envelopeCount} {book.envelopeCount === 1 ? 'envelope' : 'envelopes'} · {book.shared ? 'Shared' : 'Draft'}
+      {section === 'contributions' && <> · {role}{activity && activity !== 'Invited to contribute' ? ' · ' + activity : ''}</>}</p>
   </article>;
 }
 
 const lists = {
   books: ['My books', 'Your envelope books and photo albums.', (book, id) => book.ownerId === id],
   received: ['Received', 'Books people have made for you.', (book, id) => book.recipientId === id && book.shared],
-  contributions: ['Contributions', 'Books you’ve written in or been invited to contribute to.',
-    (book, id) => book.ownerId !== id && (book.written > 0 || book.contributors.includes(id) && !book.shared)],
+  contributions: ['Contributions', 'Books you’ve made, edited, written in, or been invited to contribute to.',
+    (book, id) => book.recipientId !== id && (book.ownerId === id || book.contributors.includes(id)
+      || book.written > 0 || book.envelopesCreated > 0 || book.edited || book.contributed)],
 };
 
 function Library({section}) {
-  const {workspace} = useWorkspace();
+  const {workspace, refresh} = useWorkspace();
+  useEffect(() => {refresh().catch(() => {});}, [section, refresh]);
   const [title, intro, accepts] = lists[section];
   const books = workspace.books.filter(book => accepts(book, workspace.user.id));
   const entries = books.length
-    ? books.map(book => <BookTile key={book.id} book={book} />)
+    ? books.map(book => <BookTile key={book.id} book={book} section={section} />)
     : <p className="panel muted">No books here yet.</p>;
   if (section === 'books') return <>
     <Header title={title} action={<Link className="button outline" to="/trash">Recently deleted</Link>}>{intro}</Header>

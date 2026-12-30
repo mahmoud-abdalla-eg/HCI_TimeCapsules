@@ -264,7 +264,7 @@ async function createApp(db, hosted) {
     const contributors=ids(req.body?.contributors);
     if(contributors.some(id=>id===ownerId||id===recipientId||!organization.members.includes(id)))throw bad('Choose contributors from this organization.');
     const item={_id:randomUUID(),organizationId:organization._id,title:string(req.body?.title,'a book title',72),
-      ownerId,recipientId,contributors,shared:false,envelopes:[]};
+      ownerId,recipientId,contributors,editedBy:[ownerId],shared:false,envelopes:[]};
     await books.insertOne(item);
     res.status(201).json({id:item._id});
   });
@@ -278,7 +278,8 @@ async function createApp(db, hosted) {
     const item=await bookFor(req.params.id,req.user._id);
     if(!canOrganize(item,req.user._id))throw bad('Only the organizer can edit this book.',403);
     const title=string(req.body?.title,'a book title',72);
-    const updated=await books.updateOne({_id:item._id,ownerId:req.user._id,deletedAt:{$exists:false}},{$set:{title}});
+    const updated=await books.updateOne({_id:item._id,ownerId:req.user._id,deletedAt:{$exists:false}},
+      {$set:{title},$addToSet:{editedBy:req.user._id}});
     if(!updated.matchedCount)throw bad('This book can no longer be changed.',409);
     res.sendStatus(204);
   });
@@ -321,7 +322,8 @@ async function createApp(db, hosted) {
       if(media.length)await attachments.insertMany(media);
       const entry={id:envelopeId,authorId:req.user._id,title,date,messages:firstMessage?[firstMessage.note]:[]};
       const updated=await books.updateOne({_id:req.book._id,deletedAt:{$exists:false},
-        ...(req.book.ownerId===req.user._id?{}:{shared:false})},{$push:{envelopes:entry}});
+        ...(req.book.ownerId===req.user._id?{}:{shared:false})},
+      {$push:{envelopes:entry},$addToSet:{editedBy:req.user._id}});
       if(!updated.matchedCount)throw bad('This book has already been shared.',409);
     } catch(error) {
       if(media.length)await attachments.deleteMany({_id:{$in:media.map(asset=>asset._id)}});
@@ -339,7 +341,8 @@ async function createApp(db, hosted) {
     const updated=await books.updateOne({_id:item._id,deletedAt:{$exists:false},
       ...(item.ownerId===req.user._id?{}:{shared:false}),
       envelopes:{$elemMatch:{id:req.params.envelopeId,deletedAt:{$exists:false}}}},
-    {$set:{'envelopes.$.title':string(req.body?.title,'an envelope title',80),'envelopes.$.date':date}});
+    {$set:{'envelopes.$.title':string(req.body?.title,'an envelope title',80),'envelopes.$.date':date},
+      $addToSet:{editedBy:req.user._id}});
     if(!updated.matchedCount)throw bad('Envelope not found.',404);
     res.sendStatus(204);
   });
@@ -351,7 +354,8 @@ async function createApp(db, hosted) {
     const updated=await books.updateOne({_id:item._id,deletedAt:{$exists:false},
       ...(item.ownerId===req.user._id?{}:{shared:false}),
       envelopes:{$elemMatch:{id:req.params.envelopeId,deletedAt:{$exists:false}}}},
-    {$set:{'envelopes.$.deletedAt':new Date(),'envelopes.$.deletedBy':req.user._id}});
+    {$set:{'envelopes.$.deletedAt':new Date(),'envelopes.$.deletedBy':req.user._id},
+      $addToSet:{editedBy:req.user._id}});
     if(!updated.matchedCount)throw bad('Envelope not found.',404);
     if(item.shared){
       const refreshed=await books.findOne({_id:item._id,deletedAt:{$exists:false}},{projection:{envelopes:1}});
@@ -372,7 +376,8 @@ async function createApp(db, hosted) {
       if(media.length)await attachments.insertMany(media);
       const updated=await books.updateOne({_id:req.book._id,deletedAt:{$exists:false},
         ...(req.book.ownerId===req.user._id?{}:{shared:false}),
-        envelopes:{$elemMatch:{id:req.params.envelopeId,deletedAt:{$exists:false}}}},{$push:{'envelopes.$.messages':note}});
+        envelopes:{$elemMatch:{id:req.params.envelopeId,deletedAt:{$exists:false}}}},
+      {$push:{'envelopes.$.messages':note},$addToSet:{editedBy:req.user._id}});
       if(!updated.matchedCount)throw bad('This book was shared before the message could be saved.',409);
     } catch(error) {
       if(media.length)await attachments.deleteMany({_id:{$in:media.map(asset=>asset._id)}});
@@ -445,7 +450,7 @@ async function createApp(db, hosted) {
           'envelopes.$[entry].messages.$[note].body':body,
           'envelopes.$[entry].messages.$[note].audience':audience,
           'envelopes.$[entry].messages.$[note].media':nextMedia,
-        }},
+        },$addToSet:{editedBy:req.user._id}},
         {arrayFilters:[
           {'entry.id':req.params.envelopeId,'entry.deletedAt':{$exists:false}},
           {'note.id':req.params.messageId,'note.authorId':req.user._id},
@@ -469,7 +474,7 @@ async function createApp(db, hosted) {
     const updated=await books.updateOne({_id:item._id,deletedAt:{$exists:false},
       ...(item.ownerId===req.user._id?{}:{shared:false}),
       envelopes:{$elemMatch:{id:req.params.envelopeId,deletedAt:{$exists:false}}}},
-    {$pull:{'envelopes.$.messages':{id:req.params.messageId}}});
+    {$pull:{'envelopes.$.messages':{id:req.params.messageId}},$addToSet:{editedBy:req.user._id}});
     if(!updated.matchedCount)throw bad('Envelope not found.',404);
     await attachments.deleteMany({bookId:item._id,envelopeId:req.params.envelopeId,messageId:req.params.messageId});
     if(item.shared){
