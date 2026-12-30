@@ -1,5 +1,5 @@
 import {useEffect, useId, useRef, useState} from 'react';
-import {Link, useNavigate, useParams, useSearchParams} from 'react-router-dom';
+import {Link, useLocation, useNavigate, useParams, useSearchParams} from 'react-router-dom';
 import {api, Header, Notice, post, useWorkspace} from './workspace';
 import {MessageEditForm, MessageFields, MessageForm, useMessageAttachments} from './MessageForm';
 
@@ -12,13 +12,15 @@ export function NewBook() {
   const [contributors, setContributors] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const members = organization(organizationId)?.members.filter(id => id !== workspace.user.id) || [];
+  useEffect(() => {refresh().catch(() => {});}, [refresh]);
+  const selectedOrganizationId = organizationId || workspace.organizations[0]?.id || '';
+  const members = organization(selectedOrganizationId)?.members.filter(id => id !== workspace.user.id) || [];
   async function submit(event) {
     event.preventDefault();
     setError('');
     setBusy(true);
     try {
-      const {id} = await post('/books', {title, organizationId, recipientId, contributors});
+      const {id} = await post('/books', {title, organizationId: selectedOrganizationId, recipientId, contributors});
       await refresh();
       navigate('/book/' + id);
     } catch (problem) {setError(problem.message);}
@@ -29,7 +31,7 @@ export function NewBook() {
     <Header title="New book">Choose who the book is for and who can help write it.</Header>
     <form className="panel form" onSubmit={submit}>
       <label>Book title<input required maxLength="72" value={title} onChange={event => setTitle(event.target.value)} /></label>
-      <label>Organization<select required value={organizationId} onChange={event => {
+      <label>Organization<select required value={selectedOrganizationId} onChange={event => {
         setOrganizationId(event.target.value); setRecipientId(''); setContributors([]);
       }}>
         <option value="" disabled>Choose an organization</option>
@@ -41,7 +43,9 @@ export function NewBook() {
         <option value="">Choose a member</option>
         {members.map(id => <option key={id} value={id}>{name(id)}</option>)}
       </select></label>
-      {!members.length && <p>Add members in <Link to="/organizations">Organizations</Link> to create a book for them.</p>}
+      {!workspace.organizations.length
+        ? <p>Create an organization in <Link to="/organizations">Organizations</Link> before creating a book.</p>
+        : !members.length && <p>Add members in <Link to="/organizations">Organizations</Link> to create a book for them.</p>}
       {recipientId && members.length > 1 && <fieldset><legend>Invite contributors</legend>
         <div className="choices">{members.filter(id => id !== recipientId).map(id => <label key={id} className="check">
           <input type="checkbox" checked={contributors.includes(id)} onChange={event =>
@@ -94,9 +98,15 @@ export function RecentlyDeleted() {
         const key = 'album-' + item.id;
         return <article className="panel deleted-item" key={key}>
           <div><h3>{item.title}</h3><p className="muted">Deleted {new Date(item.deletedAt).toLocaleDateString()}</p></div>
-          <button type="button" className="outline" disabled={!!busy} onClick={() => restore(key,'/trash/albums/' + item.id + '/restore')}>
-            {busy === key ? 'Restoring…' : 'Restore'}
-          </button>
+          <div className="row">
+            <button type="button" className="outline" disabled={!!busy} onClick={() => restore(key,'/trash/albums/' + item.id + '/restore')}>
+              {busy === key ? 'Restoring…' : 'Restore'}
+            </button>
+            <ConfirmAction itemName={item.title} description="This photo book and all its photos will be permanently deleted."
+              endpoint={'/trash/albums/' + item.id} label="Delete permanently" heading="Delete permanently?"
+              confirmLabel="Delete permanently" restoreMessage="This cannot be undone."
+              onDone={() => {setRevision(value => value + 1); refresh().catch(() => {});}} />
+          </div>
         </article>;
       })}</div>
     </section>}
@@ -106,9 +116,15 @@ export function RecentlyDeleted() {
         const key = 'book-' + item.id;
         return <article className="panel deleted-item" key={key}>
           <div><h3>{item.title}</h3><p className="muted">Deleted {new Date(item.deletedAt).toLocaleDateString()}</p></div>
-          <button type="button" className="outline" disabled={!!busy} onClick={() => restore(key,'/trash/books/' + item.id + '/restore')}>
-            {busy === key ? 'Restoring…' : 'Restore'}
-          </button>
+          <div className="row">
+            <button type="button" className="outline" disabled={!!busy} onClick={() => restore(key,'/trash/books/' + item.id + '/restore')}>
+              {busy === key ? 'Restoring…' : 'Restore'}
+            </button>
+            <ConfirmAction itemName={item.title} description="This book, its envelopes, and all attachments will be permanently deleted."
+              endpoint={'/trash/books/' + item.id} label="Delete permanently" heading="Delete permanently?"
+              confirmLabel="Delete permanently" restoreMessage="This cannot be undone."
+              onDone={() => {setRevision(value => value + 1); refresh().catch(() => {});}} />
+          </div>
         </article>;
       })}</div>
     </section>}
@@ -118,10 +134,16 @@ export function RecentlyDeleted() {
         const key = 'envelope-' + item.bookId + '-' + item.id;
         return <article className="panel deleted-item" key={key}>
           <div><h3>{item.title}</h3><p className="muted">In {item.bookTitle} · Deleted {new Date(item.deletedAt).toLocaleDateString()}</p></div>
-          <button type="button" className="outline" disabled={!!busy} onClick={() => restore(key,
-            '/trash/books/' + item.bookId + '/envelopes/' + item.id + '/restore')}>
-            {busy === key ? 'Restoring…' : 'Restore'}
-          </button>
+          <div className="row">
+            <button type="button" className="outline" disabled={!!busy} onClick={() => restore(key,
+              '/trash/books/' + item.bookId + '/envelopes/' + item.id + '/restore')}>
+              {busy === key ? 'Restoring…' : 'Restore'}
+            </button>
+            <ConfirmAction itemName={item.title} description="This envelope and its messages will be permanently deleted."
+              endpoint={'/trash/books/' + item.bookId + '/envelopes/' + item.id} label="Delete permanently"
+              heading="Delete permanently?" confirmLabel="Delete permanently" restoreMessage="This cannot be undone."
+              onDone={() => {setRevision(value => value + 1); refresh().catch(() => {});}} />
+          </div>
         </article>;
       })}</div>
     </section>}
@@ -139,8 +161,8 @@ export function ConfirmAction({itemName, description, endpoint, onDone, method =
     setError('');
     try {
       await api(endpoint, {method});
-      dialog.current.close();
-      await onDone();
+      await onDone?.();
+      if (dialog.current?.open) dialog.current.close();
     } catch (problem) {setError(problem.message);}
     finally {setBusy(false);}
   }
@@ -165,16 +187,22 @@ export function ConfirmAction({itemName, description, endpoint, onDone, method =
 }
 
 function BookTools({book, onSaved, onDeleted}) {
+  const {name, organization} = useWorkspace();
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(book.title);
+  const [recipientId, setRecipientId] = useState(book.recipientId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const members = (organization(book.organizationId)?.members || []).filter(id => id !== book.ownerId);
   async function save(event) {
     event.preventDefault();
     setBusy(true);
     setError('');
     try {
-      await api('/books/' + book.id, {method:'PATCH',body:{title}});
+      await api('/books/' + book.id, {method:'PATCH',body:{
+        title,
+        ...(!book.shared && members.length ? {recipientId} : {}),
+      }});
       setEditing(false);
       onSaved();
     } catch (problem) {setError(problem.message);}
@@ -184,6 +212,7 @@ function BookTools({book, onSaved, onDeleted}) {
     <div className="row">
       <button type="button" className="outline" aria-expanded={editing} onClick={() => {
         setTitle(book.title);
+        setRecipientId(book.recipientId);
         setError('');
         setEditing(value => !value);
       }}>{editing ? 'Cancel edit' : 'Edit book'}</button>
@@ -197,6 +226,11 @@ function BookTools({book, onSaved, onDeleted}) {
     </div>
     {editing && <form className="panel form" onSubmit={save}>
       <label>Book title<input value={title} onChange={event => setTitle(event.target.value)} required maxLength="72" /></label>
+      {!book.shared && members.length > 0 && <label>Recipient
+        <select value={recipientId} onChange={event => setRecipientId(event.target.value)} required>
+          {members.map(id => <option key={id} value={id}>{name(id)}</option>)}
+        </select>
+      </label>}
       <Notice>{error}</Notice>
       <div className="row"><button disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
         <button type="button" className="outline" disabled={busy} onClick={() => setEditing(false)}>Cancel</button></div>
@@ -307,6 +341,11 @@ function Envelope({entry, book, reader, canEdit, defaultOpen = false, onSaved}) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const editable = !reader && (entry.canEdit ?? canEdit);
+  const totalMessages = book.envelopes.reduce((total, item) => total + item.messages.length, 0);
+  const envelopeDeleteNote = book.shared && entry.messages.length > 0 && totalMessages === entry.messages.length
+    ? ' This contains the last message in a shared book, so the book will move back to Draft.' : '';
+  const messageDeleteNote = book.shared && totalMessages === 1
+    ? ' Because this is the last message in a shared book, the book will move back to Draft.' : '';
   const path = '/books/' + book.id + '/envelopes/' + entry.id + '/messages';
   async function save(event) {
     event.preventDefault();
@@ -339,7 +378,8 @@ function Envelope({entry, book, reader, canEdit, defaultOpen = false, onSaved}) 
             setError('');
             setEditing(value => !value);
           }}>{editing ? 'Cancel edit' : 'Edit'}</button>
-          <ConfirmAction itemName={entry.title} description="This envelope and its messages will be moved to Recently deleted."
+          <ConfirmAction itemName={entry.title}
+            description={'This envelope and its messages will be moved to Recently deleted.' + envelopeDeleteNote}
             endpoint={'/books/' + book.id + '/envelopes/' + entry.id} onDone={onSaved} />
         </>}
         {entry.locked ? <span className="status">Sealed</span> : <button type="button" className="outline" aria-expanded={open}
@@ -376,7 +416,7 @@ function Envelope({entry, book, reader, canEdit, defaultOpen = false, onSaved}) 
                 setEditingMessageId(note.id);
               }}>Edit</button>}
               {note.canDelete && note.id && <ConfirmAction itemName="This message"
-                description="This message and any attachments will be permanently deleted."
+                description={'This message and any attachments will be permanently deleted.' + messageDeleteNote}
                 endpoint={path + '/' + note.id} heading="Delete this message?" confirmLabel="Delete message"
                 restoreMessage="This cannot be undone." onDone={onSaved} />}
             </div>}
@@ -426,15 +466,16 @@ function ShareReview({book, onSaved}) {
 
 export function Book() {
   const {id} = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const [search] = useSearchParams();
   const preview = search.get('view') === 'preview';
-  const review = search.get('view') === 'share';
   const {workspace, name, organization, refresh} = useWorkspace();
   const [result, setResult] = useState({});
   const [revision, setRevision] = useState(0);
   const [openedEnvelopeId, setOpenedEnvelopeId] = useState('');
   const path = '/books/' + id + (preview ? '?preview=1' : '');
+  useEffect(() => {refresh().catch(() => {});}, [id, refresh]);
   useEffect(() => {
     const controller = new AbortController();
     api(path, {signal: controller.signal}).then(book => setResult({path, book})).catch(problem => {
@@ -450,16 +491,19 @@ export function Book() {
   const {book, error} = result.path === path ? result : {};
   if (error) return <><Link className="back" to="/books">← My books</Link><Notice>{error}</Notice></>;
   if (!book) return <p role="status">Opening book…</p>;
+  const review = search.get('view') === 'share' && !book.shared;
   const recipient = book.recipientId === workspace.user.id;
   const reader = recipient || preview;
   const base = '/book/' + book.id;
   const organizing = book.canOrganize && !preview && !review;
   const editing = book.canEdit && !preview && !review;
-  const back = preview || review ? [base, 'Back to book'] : recipient ? ['/received', 'Received']
-    : book.ownerId === workspace.user.id ? ['/books', 'My books'] : ['/contributions', 'Contributions'];
+  const back = preview || review ? [base, 'Back to book']
+    : recipient ? ['/received', 'Received']
+      : location.state?.from === 'contributions' ? ['/contributions', 'Contributions']
+        : book.ownerId === workspace.user.id ? ['/books', 'My books'] : ['/contributions', 'Contributions'];
   return <div className="book-page">
     <Link className="back" to={back[0]}>← {back[1]}</Link>
-    <Header eyebrow={preview ? 'Recipient preview' : organization(book.organizationId)?.name} title={book.title}
+    <Header eyebrow={preview ? 'Recipient preview' : (organization(book.organizationId)?.name || book.organizationName)} title={book.title}
       action={organizing && <div className="row">
         <Link className="button outline" to={base + '?view=preview'}>Preview book</Link>
         {!book.shared && <Link className="button" to={base + '?view=share'}>Review &amp; share</Link>}
@@ -467,9 +511,9 @@ export function Book() {
       {recipient ? 'From ' + name(book.ownerId) : 'For ' + name(book.recipientId)} · {book.shared ? 'Shared' : 'Draft'}
     </Header>
     {preview && <p className="panel preview-note">This is how the book will look to {name(book.recipientId)}. Private messages from other contributors stay hidden in this preview.</p>}
-    {review && book.canOrganize && !book.shared ? <ShareReview book={book} onSaved={updated} /> : <>
+    {review && book.canOrganize ? <ShareReview book={book} onSaved={updated} /> : <>
       {editing && <DraftTools key={id} book={book} showContributors={organizing} onSaved={updated} />}
-      {organizing && <BookTools book={book} onSaved={updated} onDeleted={async() => {
+      {organizing && <BookTools key={book.id} book={book} onSaved={updated} onDeleted={async() => {
         await refresh();
         navigate('/books', {replace:true});
       }} />}

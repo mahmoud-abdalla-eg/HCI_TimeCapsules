@@ -4,7 +4,7 @@ import {api, Notice, post} from './workspace';
 const hosted = import.meta.env.VITE_TIMECAPSULES_HOSTED === '1';
 const megabyte = 1024 * 1024;
 const photoTypes = 'image/jpeg,image/png,image/webp,image/gif';
-const voiceTypes = 'audio/aac,audio/mp4,audio/mpeg,audio/ogg,audio/wav,audio/webm,audio/x-m4a,audio/x-wav';
+const voiceTypes = 'audio/aac,audio/flac,audio/mp3,audio/mp4,audio/mpeg,audio/ogg,audio/vnd.wave,audio/wav,audio/webm,audio/x-m4a,audio/x-mpeg,audio/x-wav';
 
 function usePreview(file) {
   const [url, setUrl] = useState('');

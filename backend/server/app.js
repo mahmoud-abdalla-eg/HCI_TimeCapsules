@@ -23,7 +23,8 @@ export async function connectTimeCapsules(uri, {hosted=false, database} = {}) {
 
 async function createApp(db, hosted) {
   const users=db.collection('users'), sessions=db.collection('sessions'), organizations=db.collection('organizations'),
-    books=db.collection('books'), attachments=db.collection('attachments'), albums=db.collection('albums');
+    books=db.collection('books'), attachments=db.collection('attachments'), albums=db.collection('albums'),
+    albumPhotos=db.collection('albumPhotos');
   const app=express();
   const cookie='tc_sid';
   const secure=hosted&&process.env.VERCEL_ENV!=='development';
@@ -59,7 +60,7 @@ async function createApp(db, hosted) {
     .fields(uploadFields);
   const maybeUpload=(req,res,next)=>req.is('multipart/form-data')?envelopeUpload(req,res,next):next();
   const photoTypes=new Set(['image/jpeg','image/png','image/webp','image/gif']);
-  const audioTypes=new Set(['audio/aac','audio/mp4','audio/mpeg','audio/ogg','audio/wav','audio/webm','audio/x-m4a','audio/x-wav']);
+  const audioTypes=new Set(['audio/aac','audio/flac','audio/mp3','audio/mp4','audio/mpeg','audio/ogg','audio/vnd.wave','audio/wav','audio/webm','audio/x-m4a','audio/x-mpeg','audio/x-wav']);
   function prepareMessage(req,{bookId,envelopeId,optional=false}){
     const body=string(req.body?.body,'a message',1000,false);
     const files=[['photo',req.files?.photo?.[0]],['voice',req.files?.voice?.[0]]].filter(([,file])=>file);
@@ -137,7 +138,6 @@ async function createApp(db, hosted) {
   async function bookFor(id,userId){
     const item=isValidId(id)&&await books.findOne({_id:id});
     if(!item||item.deletedAt||!canAccess(item,userId))throw bad('Book not found.',404);
-    await organizationExists(item.organizationId);
     return item;
   }
   function requireEdit(item,userId){
@@ -169,12 +169,25 @@ async function createApp(db, hosted) {
     await albums.updateOne({_id:item._id,ownerId:req.user._id},{$unset:{deletedAt:'',deletedBy:''}});
     res.sendStatus(204);
   });
+  app.delete('/api/trash/albums/:id',async(req,res)=>{
+    const item=await albums.findOne({_id:req.params.id,ownerId:req.user._id,deletedAt:{$type:'date'}});
+    if(!item)throw bad('Deleted photo book not found.',404);
+    await albums.deleteOne({_id:item._id,ownerId:req.user._id});
+    await albumPhotos.deleteMany({albumId:item._id});
+    res.sendStatus(204);
+  });
   app.post('/api/trash/books/:id/restore',async(req,res)=>{
     const userId=req.user._id;
     const item=await books.findOne({_id:req.params.id,deletedAt:{$type:'date'},ownerId:userId});
     if(!item)throw bad('Deleted book not found.',404);
-    await organizationExists(item.organizationId);
     await books.updateOne({_id:item._id},{$unset:{deletedAt:'',deletedBy:''}});
+    res.sendStatus(204);
+  });
+  app.delete('/api/trash/books/:id',async(req,res)=>{
+    const item=await books.findOne({_id:req.params.id,deletedAt:{$type:'date'},ownerId:req.user._id});
+    if(!item)throw bad('Deleted book not found.',404);
+    await books.deleteOne({_id:item._id,ownerId:req.user._id});
+    await attachments.deleteMany({bookId:item._id});
     res.sendStatus(204);
   });
   app.post('/api/trash/books/:bookId/envelopes/:envelopeId/restore',async(req,res)=>{
@@ -182,7 +195,6 @@ async function createApp(db, hosted) {
     const item=await books.findOne({_id:req.params.bookId,deletedAt:{$exists:false},
       $or:[{ownerId:userId},{contributors:userId}]});
     if(!item)throw bad('Book not found.',404);
-    await organizationExists(item.organizationId);
     const target=item.envelopes.find(envelope=>envelope.id===req.params.envelopeId&&envelope.deletedAt);
     if(!target)throw bad('Deleted envelope not found.',404);
     if(item.ownerId!==userId&&(item.shared||target.authorId!==userId)){
@@ -196,15 +208,38 @@ async function createApp(db, hosted) {
     if(!updated.matchedCount)throw bad('This book has already been shared.',409);
     res.sendStatus(204);
   });
+  app.delete('/api/trash/books/:bookId/envelopes/:envelopeId',async(req,res)=>{
+    const userId=req.user._id;
+    const item=await books.findOne({_id:req.params.bookId,deletedAt:{$exists:false},
+      $or:[{ownerId:userId},{contributors:userId}]});
+    if(!item)throw bad('Book not found.',404);
+    const target=item.envelopes.find(envelope=>envelope.id===req.params.envelopeId&&envelope.deletedAt);
+    if(!target)throw bad('Deleted envelope not found.',404);
+    if(item.ownerId!==userId&&(item.shared||target.authorId!==userId)){
+      throw bad('You do not have permission to delete this envelope.',403);
+    }
+    const updated=await books.updateOne(
+      {_id:item._id,deletedAt:{$exists:false},...(item.ownerId===userId?{}:{shared:false})},
+      {$pull:{envelopes:{id:req.params.envelopeId,deletedAt:{$exists:true}}}},
+    );
+    if(!updated.matchedCount)throw bad('This book has already been shared.',409);
+    await attachments.deleteMany({bookId:item._id,envelopeId:req.params.envelopeId});
+    res.sendStatus(204);
+  });
   app.get('/api/workspace',async(req,res)=>{
     const id=req.user._id;
     const groups=await organizations.find({members:id}).toArray();
     const owned=await books.find({deletedAt:{$exists:false},
       $or:[{ownerId:id},{contributors:id},{recipientId:id,shared:true}]}).toArray();
+    const bookOrgIds=[...new Set(owned.map(item=>item.organizationId))];
+    const bookOrgs=bookOrgIds.length
+      ?await organizations.find({_id:{$in:bookOrgIds}},{projection:{name:1}}).toArray()
+      :[];
+    const orgNames=Object.fromEntries(bookOrgs.map(item=>[item._id,item.name]));
     res.json({
       user:publicAccount(req.user),people:demoAccounts.map(publicAccount),today:dateKey(),
       organizations:groups.map(item=>({id:item._id,name:item.name,ownerId:item.ownerId,members:item.members})),
-      books:owned.map(item=>summarize(item,id)),
+      books:owned.map(item=>({...summarize(item,id),organizationName:orgNames[item.organizationId]||item.organizationName||''})),
     });
   });
   app.post('/api/organizations',async(req,res)=>{
@@ -224,14 +259,7 @@ async function createApp(db, hosted) {
   app.delete('/api/organizations/:id',async(req,res)=>{
     const group=await organizationFor(req.params.id,req.user._id);
     if(group.ownerId!==req.user._id)throw bad('Only the organization owner can delete it.',403);
-    const activeBookCount=await books.countDocuments({organizationId:group._id,deletedAt:{$exists:false}});
-    if(activeBookCount>0)throw bad('Delete the books in this organization before deleting it.',409);
-    const trashedBooks=await books.find({organizationId:group._id,deletedAt:{$type:'date'}},{projection:{_id:1}}).toArray();
-    if(trashedBooks.length){
-      const trashedIds=trashedBooks.map(book=>book._id);
-      await attachments.deleteMany({bookId:{$in:trashedIds}});
-      await books.deleteMany({_id:{$in:trashedIds}});
-    }
+    await books.updateMany({organizationId:group._id},{$set:{organizationName:group.name}});
     await organizations.deleteOne({_id:group._id});
     res.sendStatus(204);
   });
@@ -263,7 +291,7 @@ async function createApp(db, hosted) {
     if(recipientId===ownerId||!organization.members.includes(recipientId))throw bad('Choose another member as recipient.');
     const contributors=ids(req.body?.contributors);
     if(contributors.some(id=>id===ownerId||id===recipientId||!organization.members.includes(id)))throw bad('Choose contributors from this organization.');
-    const item={_id:randomUUID(),organizationId:organization._id,title:string(req.body?.title,'a book title',72),
+    const item={_id:randomUUID(),organizationId:organization._id,organizationName:organization.name,title:string(req.body?.title,'a book title',72),
       ownerId,recipientId,contributors,editedBy:[ownerId],shared:false,envelopes:[]};
     await books.insertOne(item);
     res.status(201).json({id:item._id});
@@ -272,14 +300,24 @@ async function createApp(db, hosted) {
     const item=await bookFor(req.params.id,req.user._id);
     const preview=req.query.preview==='1';
     if(preview&&!canOrganize(item,req.user._id))throw bad('Only the organizer can preview this book.',403);
-    res.json(bookDetails(item,req.user._id,preview));
+    const org=await organizations.findOne({_id:item.organizationId},{projection:{name:1}});
+    res.json({...bookDetails(item,req.user._id,preview),organizationName:org?.name||item.organizationName||''});
   });
   app.patch('/api/books/:id',async(req,res)=>{
     const item=await bookFor(req.params.id,req.user._id);
     if(!canOrganize(item,req.user._id))throw bad('Only the organizer can edit this book.',403);
     const title=string(req.body?.title,'a book title',72);
-    const updated=await books.updateOne({_id:item._id,ownerId:req.user._id,deletedAt:{$exists:false}},
-      {$set:{title},$addToSet:{editedBy:req.user._id}});
+    const update={$set:{title},$addToSet:{editedBy:req.user._id}};
+    if(req.body?.recipientId!==undefined&&req.body.recipientId!==item.recipientId){
+      if(item.shared)throw bad('Unshare this book before changing its recipient.',409);
+      const org=await organizationFor(item.organizationId,req.user._id);
+      const recipientId=req.body.recipientId;
+      if(recipientId===item.ownerId||!org.members.includes(recipientId))throw bad('Choose another member as recipient.');
+      update.$set.recipientId=recipientId;
+      update.$pull={contributors:recipientId};
+    }
+    const updated=await books.updateOne({_id:item._id,ownerId:req.user._id,deletedAt:{$exists:false},
+      ...(update.$set.recipientId?{shared:false}:{})},update);
     if(!updated.matchedCount)throw bad('This book can no longer be changed.',409);
     res.sendStatus(204);
   });

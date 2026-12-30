@@ -71,6 +71,7 @@ function Gallery({album, canManage = false, onUpdated}) {
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState([]);
   const [downloading, setDownloading] = useState(false);
+  const [deletingSelected, setDeletingSelected] = useState(false);
   const [downloadError, setDownloadError] = useState('');
   const [downloadStatus, setDownloadStatus] = useState('');
   const [editingPhotoId, setEditingPhotoId] = useState('');
@@ -78,6 +79,7 @@ function Gallery({album, canManage = false, onUpdated}) {
   const [savingCaption, setSavingCaption] = useState(false);
   const [captionError, setCaptionError] = useState('');
   const dialog = useRef(null);
+  const bulkDeleteDialog = useRef(null);
   const photos = album.photos;
   if (!photos.length) return <p className="panel muted">This photo book is empty.</p>;
   const safeIndex = Math.min(index, photos.length - 1);
@@ -102,6 +104,28 @@ function Gallery({album, canManage = false, onUpdated}) {
       onUpdated();
     } catch (error) {setCaptionError(error.message);}
     finally {setSavingCaption(false);}
+  }
+  async function deleteSelected() {
+    setDeletingSelected(true);
+    setDownloadError('');
+    setDownloadStatus('');
+    let deleted = 0;
+    try {
+      for (const photoId of selected) {
+        await api('/albums/' + album.id + '/photos/' + photoId, {method: 'DELETE'});
+        deleted++;
+      }
+      setSelected([]);
+      setSelecting(false);
+      bulkDeleteDialog.current.close();
+      setDownloadStatus(deleted + (deleted === 1 ? ' photo deleted.' : ' photos deleted.'));
+      onUpdated();
+    } catch (error) {
+      setDownloadError(deleted
+        ? 'Deleted ' + deleted + ' of ' + selected.length + ' photos. ' + error.message
+        : error.message);
+      if (deleted) onUpdated();
+    } finally {setDeletingSelected(false);}
   }
   async function download(photosToDownload, fromSelection = false) {
     setDownloading(true);
@@ -137,15 +161,31 @@ function Gallery({album, canManage = false, onUpdated}) {
             selected.length === photos.length ? [] : photos.map(photo => photo.id))}>
             {selected.length === photos.length ? 'Clear selection' : 'Select all'}
           </button>
-          <button type="button" disabled={downloading || !selected.length} onClick={() => download(
+          <button type="button" disabled={downloading || deletingSelected || !selected.length} onClick={() => download(
             photos.filter(photo => selected.includes(photo.id)), true)}>
             Download selected ({selected.length})
           </button>
+          {canManage && <button type="button" className="danger outline" disabled={downloading || deletingSelected || !selected.length}
+            onClick={() => {setDownloadError(''); bulkDeleteDialog.current.showModal();}}>
+            Delete selected ({selected.length})
+          </button>}
         </>}
       </div>
       <Notice>{downloadError}</Notice>
       {downloadStatus && <p role="status" className="muted">{downloadStatus}</p>}
     </section>
+    {canManage && <dialog ref={bulkDeleteDialog} className="confirm-dialog" aria-label="Delete selected photos">
+      <h2>Delete selected photos?</h2>
+      <p><strong>{selected.length} {selected.length === 1 ? 'photo' : 'photos'}</strong> will be permanently removed from this photo book.{album.shareCode && selected.length === photos.length ? ' Because this removes all photos, the share link will automatically be turned off.' : ''}</p>
+      <p className="muted">This cannot be undone.</p>
+      <Notice>{downloadError}</Notice>
+      <div className="row">
+        <button type="button" className="outline" disabled={deletingSelected} onClick={() => bulkDeleteDialog.current.close()}>Cancel</button>
+        <button type="button" className="danger" disabled={deletingSelected} onClick={deleteSelected}>
+          {deletingSelected ? 'Deleting…' : 'Delete selected'}
+        </button>
+      </div>
+    </dialog>}
     <div className="album-grid">
       {photos.map((photo, i) => <figure key={photo.id}>
         <div className="photo-frame">
@@ -172,7 +212,7 @@ function Gallery({album, canManage = false, onUpdated}) {
               setCaptionError('');
             }}>{editingPhotoId === photo.id ? 'Cancel' : (photo.caption ? 'Edit caption' : 'Add caption')}</button>
             <ConfirmAction itemName={photo.caption || 'Photo ' + (i + 1)}
-              description="This photo will be removed from this photo book."
+              description={'This photo will be removed from this photo book.' + (album.shareCode && photos.length === 1 ? ' Because this is the last photo, the share link will automatically be turned off.' : '')}
               endpoint={'/albums/' + album.id + '/photos/' + photo.id}
               heading="Delete this photo?" confirmLabel="Delete photo"
               restoreMessage="This cannot be undone."
@@ -363,6 +403,18 @@ export function PhotoBook({mode = 'owner'}) {
   const {workspace} = useWorkspace();
   const path = mode === 'example' ? '/album-example' : mode === 'shared' ? '/shared-albums/' + code : '/albums/' + id;
   const {data: album, error, refresh} = useAlbumRequest(path);
+  const [hasSampleCopy, setHasSampleCopy] = useState(false);
+  useEffect(() => {
+    if (mode !== 'example' || workspace?.user.id !== 'sara') {
+      setHasSampleCopy(false);
+      return;
+    }
+    const cancel = new AbortController();
+    api('/albums/lisbon-weekend', {signal: cancel.signal})
+      .then(() => setHasSampleCopy(true))
+      .catch(problem => {if (problem.name !== 'AbortError') setHasSampleCopy(false);});
+    return () => cancel.abort();
+  }, [mode, workspace?.user.id]);
   const layout = <div className="album-page">
     {mode === 'owner' && <Link className="back" to="/books">← My books</Link>}
     <Notice>{error}</Notice>
@@ -372,7 +424,7 @@ export function PhotoBook({mode = 'owner'}) {
         {album.sample && <p className="eyebrow">Sample photo book</p>}
         <h1>{album.title}</h1>
         {album.description && <p>{album.description}</p>}
-        {mode === 'example' && workspace?.user.id === 'sara' && <Link to="/album/lisbon-weekend">Open your copy</Link>}
+        {mode === 'example' && workspace?.user.id === 'sara' && hasSampleCopy && <Link to="/album/lisbon-weekend">Open your copy</Link>}
       </header>
       {mode === 'owner' && <AlbumTools key={album.id} album={album} refresh={refresh}
         onDeleted={() => navigate('/books', {replace:true})} />}

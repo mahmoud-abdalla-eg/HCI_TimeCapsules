@@ -90,8 +90,8 @@ export function BookTile({book, section}) {
   return <article className="panel book-tile">
     <div className="book-tile-header">
       <div>
-        <p className="eyebrow">{organization(book.organizationId)?.name}</p>
-        <h2><Link to={'/book/' + book.id}>{book.title}</Link></h2>
+        <p className="eyebrow">{organization(book.organizationId)?.name || book.organizationName}</p>
+        <h2><Link to={'/book/' + book.id} state={{from: section}}>{book.title}</Link></h2>
       </div>
       {book.ownerId === workspace.user.id && <ConfirmAction itemName={book.title}
         description="The book and its envelopes will be moved to Recently deleted."
@@ -132,7 +132,7 @@ function Library({section}) {
     </div>
   </>;
   return <>
-    <Header title={title}>{intro}</Header>
+    <Header title={title} action={section === 'contributions' && <Link className="button outline" to="/trash">Recently deleted</Link>}>{intro}</Header>
     <div className="card-grid">{entries}</div>
   </>;
 }

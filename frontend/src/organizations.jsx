@@ -74,7 +74,7 @@ function OrganizationCard({group, books}) {
         <ConfirmAction itemName={group.name} description="This organization will be permanently deleted."
           endpoint={'/organizations/' + group.id} heading="Delete this organization?"
           confirmLabel="Delete organization"
-          restoreMessage="Delete any active books in this organization first. Any deleted books from this organization in Recently deleted will also be permanently removed."
+          restoreMessage="Existing books in this organization will stay accessible to their owners, contributors, and recipients."
           onDone={refresh} />
       </div> : <ConfirmAction itemName={group.name}
         description="You will leave this organization. Books you own or contribute to will stay in your account."
