@@ -66,26 +66,42 @@ export function NewAlbum() {
   </div>;
 }
 
-function Gallery({album}) {
+function Gallery({album, canManage = false, onUpdated}) {
   const [index, setIndex] = useState(0);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState([]);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState('');
   const [downloadStatus, setDownloadStatus] = useState('');
+  const [editingPhotoId, setEditingPhotoId] = useState('');
+  const [caption, setCaption] = useState('');
+  const [savingCaption, setSavingCaption] = useState(false);
+  const [captionError, setCaptionError] = useState('');
   const dialog = useRef(null);
   const photos = album.photos;
   if (!photos.length) return <p className="panel muted">This photo book is empty.</p>;
-  const active = photos[index] || photos[0];
-  function open(index) {
-    setIndex(index);
+  const safeIndex = Math.min(index, photos.length - 1);
+  const active = photos[safeIndex] || photos[0];
+  function open(i) {
+    setIndex(i);
     dialog.current.showModal();
   }
   function move(offset) {
-    setIndex(i => (i + offset + photos.length) % photos.length);
+    setIndex(i => (Math.min(i, photos.length - 1) + offset + photos.length) % photos.length);
   }
   function togglePhoto(id) {
     setSelected(current => current.includes(id) ? current.filter(photoId => photoId !== id) : [...current, id]);
+  }
+  async function saveCaption(event, photoId) {
+    event.preventDefault();
+    setSavingCaption(true);
+    setCaptionError('');
+    try {
+      await api('/albums/' + album.id + '/photos/' + photoId, {method: 'PATCH', body: {caption}});
+      setEditingPhotoId('');
+      onUpdated();
+    } catch (error) {setCaptionError(error.message);}
+    finally {setSavingCaption(false);}
   }
   async function download(photosToDownload, fromSelection = false) {
     setDownloading(true);
@@ -148,13 +164,39 @@ function Gallery({album}) {
             {photo.credit.photographer} on Pexels
           </a>}
         </figcaption>}
+        {canManage && !selecting && <>
+          <div className="photo-actions">
+            <button type="button" className="text-button" onClick={() => {
+              setEditingPhotoId(editingPhotoId === photo.id ? '' : photo.id);
+              setCaption(photo.caption || '');
+              setCaptionError('');
+            }}>{editingPhotoId === photo.id ? 'Cancel' : (photo.caption ? 'Edit caption' : 'Add caption')}</button>
+            <ConfirmAction itemName={photo.caption || 'Photo ' + (i + 1)}
+              description="This photo will be removed from this photo book."
+              endpoint={'/albums/' + album.id + '/photos/' + photo.id}
+              heading="Delete this photo?" confirmLabel="Delete photo"
+              restoreMessage="This cannot be undone."
+              onDone={() => {
+                if (editingPhotoId === photo.id) setEditingPhotoId('');
+                onUpdated();
+              }} />
+          </div>
+          {editingPhotoId === photo.id && <form className="form photo-edit-form" onSubmit={event => saveCaption(event, photo.id)}>
+            <input value={caption} maxLength="160" placeholder="Add a caption" onChange={event => setCaption(event.target.value)} />
+            <Notice>{captionError}</Notice>
+            <div className="row">
+              <button disabled={savingCaption}>{savingCaption ? 'Saving…' : 'Save'}</button>
+              <button type="button" className="outline" disabled={savingCaption} onClick={() => setEditingPhotoId('')}>Cancel</button>
+            </div>
+          </form>}
+        </>}
       </figure>)}
     </div>
     <dialog ref={dialog} className="photo-dialog" aria-label="Photo viewer" onKeyDown={event => {
       if (event.key === 'ArrowLeft') move(-1);
       if (event.key === 'ArrowRight') move(1);
     }}>
-      <div className="photo-dialog-top"><span>{index + 1} of {photos.length}</span>
+      <div className="photo-dialog-top"><span>{safeIndex + 1} of {photos.length}</span>
         <button type="button" className="outline" autoFocus onClick={() => dialog.current.close()}>Close</button></div>
       <img src={active.src} alt={active.alt} />
       <div className="photo-dialog-top">
@@ -176,11 +218,14 @@ function AlbumTools({album, refresh, onDeleted}) {
   const [title, setTitle] = useState(album.title);
   const [description, setDescription] = useState(album.description || '');
   const [updatedCode, setUpdatedCode] = useState(undefined);
+  useEffect(() => {
+    setUpdatedCode(undefined);
+  }, [album.shareCode]);
   const input = useRef(null);
   const photoInput = useRef(null);
   const path = '/albums/' + album.id;
   const remainingPhotos = Math.max(0, 36 - album.photos.length);
-  const code = updatedCode === undefined ? album.shareCode : updatedCode;
+  const code = !album.photos.length ? '' : (updatedCode === undefined ? album.shareCode : updatedCode);
   const sharePath = code ? '#/shared-album/' + code : '';
   const shareURL = sharePath && new URL(sharePath, window.location.href).href;
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
@@ -331,7 +376,7 @@ export function PhotoBook({mode = 'owner'}) {
       </header>
       {mode === 'owner' && <AlbumTools key={album.id} album={album} refresh={refresh}
         onDeleted={() => navigate('/books', {replace:true})} />}
-      <Gallery key={album.id} album={album} />
+      <Gallery key={album.id} album={album} canManage={mode === 'owner'} onUpdated={refresh} />
     </>}
   </div>;
   if (mode === 'owner') return layout;

@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
-import {Notice, post} from './workspace';
+import {api, Notice, post} from './workspace';
 
 const hosted = import.meta.env.VITE_TIMECAPSULES_HOSTED === '1';
 const megabyte = 1024 * 1024;
@@ -77,13 +77,14 @@ export function useMessageAttachments(setError) {
   function selectFile(event, setFile, limit) {
     const file = event.target.files[0];
     event.target.value = '';
-    if (!file) return;
+    if (!file) return false;
     if (file.size > limit * megabyte) {
       setError('Choose a file under ' + limit + ' MB.');
-      return;
+      return false;
     }
     setError('');
     setFile(file);
+    return true;
   }
   function reset() {
     setPhoto(null);
@@ -130,6 +131,92 @@ export function MessageFields({attachments, busy, rows = 4, label = 'Message', h
       </div>
     </div>
   </>;
+}
+
+export function MessageEditForm({path, note, onSaved, onCancel}) {
+  const existingPhoto = note.media.find(asset => asset.kind === 'photo');
+  const existingVoice = note.media.find(asset => asset.kind === 'voice');
+  const [body, setBody] = useState(note.body || '');
+  const [audience, setAudience] = useState(note.audience || 'group');
+  const [caption, setCaption] = useState(existingPhoto?.caption || '');
+  const [removePhoto, setRemovePhoto] = useState(false);
+  const [removeVoice, setRemoveVoice] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const attachments = useMessageAttachments(setError);
+  async function submit(event) {
+    event.preventDefault();
+    if (attachments.recording || attachments.permission) return;
+    const data = new FormData();
+    data.set('body', body);
+    data.set('audience', audience);
+    if (attachments.photo || (existingPhoto && !removePhoto)) data.set('caption', caption);
+    if (removePhoto && !attachments.photo) data.set('removePhoto', '1');
+    if (removeVoice && !attachments.voice) data.set('removeVoice', '1');
+    const sizeError = attachments.appendTo(data);
+    if (sizeError) {
+      setError(sizeError);
+      return;
+    }
+    setError('');
+    setBusy(true);
+    try {
+      await api(path, {method: 'PATCH', body: data});
+      onSaved();
+    } catch (problem) {setError(problem.message);}
+    finally {setBusy(false);}
+  }
+  return <form className="form write-form" onSubmit={submit}>
+    <h3>Edit message</h3>
+    <label>Message<textarea rows="4" maxLength="1000" value={body} onChange={event => setBody(event.target.value)} /></label>
+    <label>Who can read it?<select value={audience} onChange={event => setAudience(event.target.value)}>
+      <option value="group">Book members and recipient</option>
+      <option value="private">Only me and the recipient</option>
+    </select></label>
+    <div className="attachment-fields">
+      <div>
+        <label>Photo<input type="file" accept={photoTypes} onChange={event => {
+          if (attachments.selectFile(event, attachments.setPhoto, hosted ? 4 : 10)) setRemovePhoto(false);
+        }} /></label>
+        {attachments.photo ? <div className="attachment-preview">
+          {attachments.photoUrl && <img src={attachments.photoUrl} alt="Selected photo" />}
+          <button type="button" className="text-button" onClick={() => {
+            attachments.setPhoto(null);
+            setCaption(existingPhoto && !removePhoto ? (existingPhoto.caption || '') : '');
+          }}>{existingPhoto && !removePhoto ? 'Discard new photo' : 'Remove photo'}</button>
+          <label>Photo description<input maxLength="180" value={caption} onChange={event => setCaption(event.target.value)} /></label>
+        </div> : existingPhoto && !removePhoto && <div className="attachment-preview">
+          <img src={'/api/media/' + existingPhoto.id} alt={caption || 'Attached photo'} />
+          <button type="button" className="text-button" onClick={() => {
+            setRemovePhoto(true);
+            setCaption('');
+          }}>Remove photo</button>
+          <label>Photo description<input maxLength="180" value={caption} onChange={event => setCaption(event.target.value)} /></label>
+        </div>}
+      </div>
+      <div>
+        <label>Voice note<input type="file" accept={voiceTypes} disabled={attachments.recording} onChange={event => {
+          if (attachments.selectFile(event, attachments.setVoice, hosted ? 4 : 15)) setRemoveVoice(false);
+        }} /></label>
+        <button type="button" className="outline record" disabled={attachments.permission || busy} onClick={attachments.record}>
+          {attachments.recording ? 'Stop recording' : attachments.permission ? 'Waiting for permission…' : 'Record voice note'}
+        </button>
+        {attachments.recording && <p className="muted" role="status">Recording for up to 60 seconds.</p>}
+        {attachments.voice ? <div className="attachment-preview">
+          {attachments.voiceUrl && <audio controls src={attachments.voiceUrl} aria-label="Voice note preview" />}
+          <button type="button" className="text-button" onClick={() => attachments.setVoice(null)}>
+            {existingVoice && !removeVoice ? 'Discard new voice note' : 'Remove voice note'}
+          </button>
+        </div> : existingVoice && !removeVoice && <div className="attachment-preview">
+          <audio controls src={'/api/media/' + existingVoice.id} aria-label="Voice note preview" />
+          <button type="button" className="text-button" onClick={() => setRemoveVoice(true)}>Remove voice note</button>
+        </div>}
+      </div>
+    </div>
+    <Notice>{error}</Notice>
+    <div className="row"><button disabled={busy || attachments.recording || attachments.permission}>{busy ? 'Saving…' : 'Save changes'}</button>
+      <button type="button" className="outline" disabled={busy} onClick={onCancel}>Cancel</button></div>
+  </form>;
 }
 
 export function MessageForm({path, onSaved, onCancel}) {

@@ -1,7 +1,7 @@
 import {useEffect, useId, useRef, useState} from 'react';
 import {Link, useNavigate, useParams, useSearchParams} from 'react-router-dom';
 import {api, Header, Notice, post, useWorkspace} from './workspace';
-import {MessageFields, MessageForm, useMessageAttachments} from './MessageForm';
+import {MessageEditForm, MessageFields, MessageForm, useMessageAttachments} from './MessageForm';
 
 export function NewBook() {
   const {workspace, name, organization, refresh} = useWorkspace();
@@ -187,6 +187,11 @@ function BookTools({book, onSaved, onDeleted}) {
         setError('');
         setEditing(value => !value);
       }}>{editing ? 'Cancel edit' : 'Edit book'}</button>
+      {book.shared && book.canOrganize && <ConfirmAction itemName={book.title}
+        description="The recipient will no longer see this book in Received until you share it again."
+        endpoint={'/books/' + book.id + '/share'} method="DELETE"
+        label="Unshare book" heading="Move book back to Draft?" confirmLabel="Move to Draft"
+        restoreMessage="" onDone={onSaved} />}
       <ConfirmAction itemName={book.title} description="The book and its envelopes will be moved to Recently deleted."
         endpoint={'/books/' + book.id} onDone={onDeleted} />
     </div>
@@ -199,7 +204,7 @@ function BookTools({book, onSaved, onDeleted}) {
   </section>;
 }
 
-function DraftTools({book, onSaved}) {
+function DraftTools({book, showContributors = true, onSaved}) {
   const {name, organization, workspace} = useWorkspace();
   const [type, setType] = useState('prompt');
   const [memberId, setMemberId] = useState('');
@@ -207,6 +212,7 @@ function DraftTools({book, onSaved}) {
   const [envelopeBusy, setEnvelopeBusy] = useState(false);
   const [contributorError, setContributorError] = useState('');
   const [contributorBusy, setContributorBusy] = useState(false);
+  const [removingContributorId, setRemovingContributorId] = useState('');
   const attachments = useMessageAttachments(setEnvelopeError);
   const available = (organization(book.organizationId)?.members || []).filter(id =>
     id !== book.ownerId && id !== book.recipientId && !book.contributors.includes(id));
@@ -243,7 +249,16 @@ function DraftTools({book, onSaved}) {
     } catch (problem) {setContributorError(problem.message);}
     finally {setContributorBusy(false);}
   }
-  return <div className="draft-tools">
+  async function removeContributor(id) {
+    setRemovingContributorId(id);
+    setContributorError('');
+    try {
+      await api(path + '/contributors/' + id, {method: 'DELETE'});
+      onSaved();
+    } catch (problem) {setContributorError(problem.message);}
+    finally {setRemovingContributorId('');}
+  }
+  return <div className={showContributors ? 'draft-tools' : 'draft-tools single-column'}>
     <form className="panel form" onSubmit={addEnvelope}>
       <h2>Add an envelope</h2>
       <label>Title<input name="title" required maxLength="80" placeholder="Open when you miss home" /></label>
@@ -258,18 +273,22 @@ function DraftTools({book, onSaved}) {
         {envelopeBusy ? 'Adding…' : 'Add envelope'}
       </button></div>
     </form>
-    <section className="panel form contributor-card">
+    {showContributors && <section className="panel form contributor-card">
       <h2>Contributors</h2>
-      <p className="muted">{book.contributors.length ? book.contributors.map(name).join(', ') : 'No contributors invited yet.'}</p>
+      {book.contributors.length ? <ul className="contributor-list">{book.contributors.map(id =>
+        <li key={id}><span>{name(id)}</span>
+          <button type="button" className="pill-remove" aria-label={'Remove ' + name(id)}
+            disabled={removingContributorId === id} onClick={() => removeContributor(id)}>×</button>
+        </li>)}</ul> : <p className="muted">No contributors invited yet.</p>}
+      <Notice>{contributorError}</Notice>
       {available.length > 0 && <form className="form" onSubmit={inviteContributor}>
         <label>Invite a member<select name="memberId" required value={memberId} onChange={event => setMemberId(event.target.value)}>
           <option value="">Choose a member</option>
           {available.map(id => <option key={id} value={id}>{name(id)}</option>)}
         </select></label>
-        <Notice>{contributorError}</Notice>
         <div><button className="outline" disabled={contributorBusy}>Invite contributor</button></div>
       </form>}
-    </section>
+    </section>}
   </div>;
 }
 
@@ -281,11 +300,13 @@ function Envelope({entry, book, reader, canEdit, defaultOpen = false, onSaved}) 
   const {name, workspace} = useWorkspace();
   const [open, setOpen] = useState(defaultOpen);
   const [writing, setWriting] = useState(false);
+  const [editingMessageId, setEditingMessageId] = useState('');
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(entry.title);
   const [date, setDate] = useState(entry.date || '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const editable = !reader && (entry.canEdit ?? canEdit);
   const path = '/books/' + book.id + '/envelopes/' + entry.id + '/messages';
   async function save(event) {
     event.preventDefault();
@@ -307,10 +328,11 @@ function Envelope({entry, book, reader, canEdit, defaultOpen = false, onSaved}) 
       <div className="row">
         {!reader && book.canContribute && !(open && writing) && <button type="button" className="outline" onClick={() => {
           setEditing(false);
+          setEditingMessageId('');
           setOpen(true);
           setWriting(true);
         }}>Add message</button>}
-        {canEdit && <>
+        {editable && <>
           <button type="button" className="outline" aria-expanded={editing} onClick={() => {
             setTitle(entry.title);
             setDate(entry.date || '');
@@ -322,7 +344,10 @@ function Envelope({entry, book, reader, canEdit, defaultOpen = false, onSaved}) 
         </>}
         {entry.locked ? <span className="status">Sealed</span> : <button type="button" className="outline" aria-expanded={open}
           aria-label={(open ? 'Close ' : 'Open ') + entry.title} onClick={() => {
-            if (open) setWriting(false);
+            if (open) {
+              setWriting(false);
+              setEditingMessageId('');
+            }
             setOpen(!open);
           }}>{open ? 'Close' : 'Open envelope'}</button>}
       </div>
@@ -330,28 +355,45 @@ function Envelope({entry, book, reader, canEdit, defaultOpen = false, onSaved}) 
     {editing && <form className="envelope-edit form" onSubmit={save}>
       <label>Envelope title<input value={title} onChange={event => setTitle(event.target.value)} required maxLength="80" /></label>
       <label>Opening date <span className="muted">Optional; leave blank to open any time</span>
-        <input type="date" value={date} min={workspace.today} onChange={event => setDate(event.target.value)} /></label>
+        <input type="date" value={date} min={entry.date && entry.date < workspace.today ? entry.date : workspace.today}
+          onChange={event => setDate(event.target.value)} /></label>
       <Notice>{error}</Notice>
       <div className="row"><button disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
         <button type="button" className="outline" disabled={busy} onClick={() => setEditing(false)}>Cancel</button></div>
     </form>}
     {open && !entry.locked && <div className="envelope-content">
       {!entry.messages.length && <p className="muted">This envelope is empty.</p>}
-      {entry.messages.map((note, index) => <div className="note" key={index}>
-        <h4>{name(note.authorId)}{!reader && note.audience === 'private' && <span className="status">Private</span>}</h4>
-        {note.hidden ? <p className="muted">This message is private to the author and recipient.</p> : <>
-          {note.body && <p className="note-body">{note.body}</p>}
-          {note.media.map(asset => asset.kind === 'photo'
-            ? <img className="note-photo" key={asset.id} src={'/api/media/' + asset.id} alt={asset.caption || 'Photo attached to the message'} />
-            : <div className="note-audio" key={asset.id}>
-              {asset.caption && <p className="muted">{asset.caption}</p>}
-              <audio controls preload="metadata" src={'/api/media/' + asset.id} aria-label={asset.caption || 'Voice note'} />
-            </div>)}
-        </>}
-      </div>)}
+      {entry.messages.map((note, index) => editingMessageId && editingMessageId === note.id
+        ? <MessageEditForm key={note.id} path={path + '/' + note.id} note={note}
+          onCancel={() => setEditingMessageId('')}
+          onSaved={() => {setEditingMessageId(''); onSaved();}} />
+        : <div className="note" key={note.id || index}>
+          <div className="note-header">
+            <h4>{name(note.authorId)}{!reader && note.audience === 'private' && <span className="status">Private</span>}</h4>
+            {!reader && (note.canEdit || note.canDelete) && <div className="row">
+              {note.canEdit && note.id && <button type="button" className="text-button" onClick={() => {
+                setWriting(false);
+                setEditingMessageId(note.id);
+              }}>Edit</button>}
+              {note.canDelete && note.id && <ConfirmAction itemName="This message"
+                description="This message and any attachments will be permanently deleted."
+                endpoint={path + '/' + note.id} heading="Delete this message?" confirmLabel="Delete message"
+                restoreMessage="This cannot be undone." onDone={onSaved} />}
+            </div>}
+          </div>
+          {note.hidden ? <p className="muted">This message is private to the author and recipient.</p> : <>
+            {note.body && <p className="note-body">{note.body}</p>}
+            {note.media.map(asset => asset.kind === 'photo'
+              ? <img className="note-photo" key={asset.id} src={'/api/media/' + asset.id} alt={asset.caption || 'Photo attached to the message'} />
+              : <div className="note-audio" key={asset.id}>
+                {asset.caption && <p className="muted">{asset.caption}</p>}
+                <audio controls preload="metadata" src={'/api/media/' + asset.id} aria-label={asset.caption || 'Voice note'} />
+              </div>)}
+          </>}
+        </div>)}
       {!reader && book.canContribute && (writing
         ? <MessageForm path={path} onCancel={() => setWriting(false)} onSaved={() => {setWriting(false); onSaved();}} />
-        : <button className="outline" onClick={() => setWriting(true)}>Write a message</button>)}
+        : <button className="outline" onClick={() => {setEditingMessageId(''); setWriting(true);}}>Write a message</button>)}
     </div>}
   </article>;
 }
@@ -401,7 +443,7 @@ export function Book() {
     return () => controller.abort();
   }, [path, revision]);
   function updated(createdId) {
-    if (createdId) setOpenedEnvelopeId(createdId);
+    if (typeof createdId === 'string' && createdId) setOpenedEnvelopeId(createdId);
     setRevision(number => number + 1);
     refresh().catch(() => {});
   }
@@ -420,21 +462,21 @@ export function Book() {
     <Header eyebrow={preview ? 'Recipient preview' : organization(book.organizationId)?.name} title={book.title}
       action={organizing && <div className="row">
         <Link className="button outline" to={base + '?view=preview'}>Preview book</Link>
-        <Link className="button" to={base + '?view=share'}>Review &amp; share</Link>
+        {!book.shared && <Link className="button" to={base + '?view=share'}>Review &amp; share</Link>}
       </div>}>
       {recipient ? 'From ' + name(book.ownerId) : 'For ' + name(book.recipientId)} · {book.shared ? 'Shared' : 'Draft'}
     </Header>
     {preview && <p className="panel preview-note">This is how the book will look to {name(book.recipientId)}. Private messages from other contributors stay hidden in this preview.</p>}
-    {review && book.canOrganize ? <ShareReview book={book} onSaved={updated} /> : <>
-      {organizing && <DraftTools key={id} book={book} onSaved={updated} />}
-      {editing && <BookTools book={book} onSaved={updated} onDeleted={async() => {
+    {review && book.canOrganize && !book.shared ? <ShareReview book={book} onSaved={updated} /> : <>
+      {editing && <DraftTools key={id} book={book} showContributors={organizing} onSaved={updated} />}
+      {organizing && <BookTools book={book} onSaved={updated} onDeleted={async() => {
         await refresh();
         navigate('/books', {replace:true});
       }} />}
       <section className="envelopes">
         <h2>Envelopes</h2>
         {book.envelopes.length ? book.envelopes.map(entry => <Envelope key={book.id + entry.id + (reader ? '-reader' : '-editor')}
-          entry={entry} book={book} reader={reader} canEdit={editing} defaultOpen={entry.id === openedEnvelopeId} onSaved={updated} />)
+          entry={entry} book={book} reader={reader} canEdit={entry.canEdit} defaultOpen={entry.id === openedEnvelopeId} onSaved={updated} />)
           : <p className="panel muted">No envelopes have been added yet.</p>}
       </section>
     </>}

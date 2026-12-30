@@ -125,6 +125,28 @@ export async function albumRoutes(app, db, bad, readText, photoSizeLimit = 8 * 1
     app.get('/api/albums/:id/photos/:photoId', async (req, res) => {
       await sendPhoto(await findOwnerAlbum(req), req, res);
     });
+    app.patch('/api/albums/:id/photos/:photoId', async (req, res) => {
+      const album = await findOwnerAlbum(req);
+      const caption = readText(req.body?.caption, 'a caption', 160, false);
+      const alt = caption || 'Photo from ' + album.title;
+      const updated = await albums.updateOne(
+        {_id: album._id, ownerId: req.user._id, deletedAt: {$exists: false}, 'photos.id': req.params.photoId},
+        {$set: {'photos.$.caption': caption, 'photos.$.alt': alt}},
+      );
+      if (!updated.matchedCount) throw missing();
+      res.sendStatus(204);
+    });
+    app.delete('/api/albums/:id/photos/:photoId', async (req, res) => {
+      const album = await findOwnerAlbum(req);
+      const updated = await albums.updateOne(
+        {_id: album._id, ownerId: req.user._id, deletedAt: {$exists: false}},
+        {$pull: {photos: {id: req.params.photoId}}},
+      );
+      if (!updated.modifiedCount) throw missing();
+      await files.deleteOne({_id: req.params.photoId, albumId: album._id});
+      await albums.updateOne({_id: album._id, photos: {$size: 0}}, {$unset: {shareCode: ''}});
+      res.sendStatus(204);
+    });
     app.post('/api/albums/:id/photos', async (req, _res, next) => {
       req.album = await findOwnerAlbum(req);
       next();

@@ -2,7 +2,7 @@ import {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {HashRouter, Link, Navigate, Route, Routes, useNavigate} from 'react-router-dom';
 import {api, Header, Notice, post, Shell, SiteFrame, useWorkspace, WorkspaceProvider} from './workspace';
-import {Book, NewBook, RecentlyDeleted} from './books';
+import {Book, ConfirmAction, NewBook, RecentlyDeleted} from './books';
 import {Organizations} from './organizations';
 import {AlbumLibrary, NewAlbum, PhotoBook} from './albums';
 import './styles.css';
@@ -80,11 +80,18 @@ function SignIn() {
 }
 
 export function BookTile({book}) {
-  const {workspace, name, organization} = useWorkspace();
+  const {workspace, name, organization, refresh} = useWorkspace();
   const recipient = book.recipientId === workspace.user.id;
   return <article className="panel book-tile">
-    <p className="eyebrow">{organization(book.organizationId)?.name}</p>
-    <h2><Link to={'/book/' + book.id}>{book.title}</Link></h2>
+    <div className="book-tile-header">
+      <div>
+        <p className="eyebrow">{organization(book.organizationId)?.name}</p>
+        <h2><Link to={'/book/' + book.id}>{book.title}</Link></h2>
+      </div>
+      {book.ownerId === workspace.user.id && <ConfirmAction itemName={book.title}
+        description="The book and its envelopes will be moved to Recently deleted."
+        endpoint={'/books/' + book.id} onDone={refresh} />}
+    </div>
     <p>{recipient ? 'From ' + name(book.ownerId) : 'For ' + name(book.recipientId)}</p>
     <p className="tile-meta">{book.envelopeCount} {book.envelopeCount === 1 ? 'envelope' : 'envelopes'} · {book.shared ? 'Shared' : 'Draft'}</p>
   </article>;

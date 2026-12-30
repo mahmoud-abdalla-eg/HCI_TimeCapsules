@@ -1,6 +1,6 @@
 import {useState} from 'react';
 import {Link} from 'react-router-dom';
-import {Header, Notice, post, useWorkspace} from './workspace';
+import {api, Header, Notice, post, useWorkspace} from './workspace';
 import {ConfirmAction} from './books';
 
 function AddMember({group}) {
@@ -31,8 +31,86 @@ function AddMember({group}) {
   </form></section>;
 }
 
-export function Organizations() {
+function OrganizationCard({group, books}) {
   const {workspace, name, refresh} = useWorkspace();
+  const [editing, setEditing] = useState(false);
+  const [orgName, setOrgName] = useState(group.name);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [removingId, setRemovingId] = useState('');
+  const isOwner = group.ownerId === workspace.user.id;
+
+  async function save(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api('/organizations/' + group.id, {method: 'PATCH', body: {name: orgName}});
+      await refresh();
+      setEditing(false);
+    } catch (problem) {setError(problem.message);}
+    finally {setBusy(false);}
+  }
+
+  async function removeMember(id) {
+    setRemovingId(id);
+    setError('');
+    try {
+      await api('/organizations/' + group.id + '/members/' + id, {method: 'DELETE'});
+      await refresh();
+    } catch (problem) {setError(problem.message);}
+    finally {setRemovingId('');}
+  }
+
+  return <article className="panel organization-card">
+    <div className="organization-card-header">
+      <div><p className="eyebrow">Organization</p><h2>{group.name}</h2></div>
+      {isOwner ? <div className="row">
+        <button type="button" className="outline" aria-expanded={editing} onClick={() => {
+          setOrgName(group.name);
+          setError('');
+          setEditing(value => !value);
+        }}>{editing ? 'Cancel edit' : 'Edit'}</button>
+        <ConfirmAction itemName={group.name} description="This organization will be permanently deleted."
+          endpoint={'/organizations/' + group.id} heading="Delete this organization?"
+          confirmLabel="Delete organization"
+          restoreMessage="Delete any active books in this organization first. Any deleted books from this organization in Recently deleted will also be permanently removed."
+          onDone={refresh} />
+      </div> : <ConfirmAction itemName={group.name}
+        description="You will leave this organization. Books you own or contribute to will stay in your account."
+        endpoint={'/organizations/' + group.id + '/members/me'} method="DELETE"
+        label="Leave organization" heading="Leave this organization?" confirmLabel="Leave organization"
+        restoreMessage="You can be invited back by the organization owner." onDone={refresh} />}
+    </div>
+    {editing && <form className="form" onSubmit={save}>
+      <label>Organization name<input required maxLength="60" value={orgName} onChange={event => setOrgName(event.target.value)} /></label>
+      <div className="row">
+        <button disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
+        <button type="button" className="outline" disabled={busy} onClick={() => setEditing(false)}>Cancel</button>
+      </div>
+    </form>}
+    <Notice>{error}</Notice>
+    <section className="organization-section">
+      <div className="organization-section-heading"><h3>Members</h3><span>{group.members.length}</span></div>
+      <ul className="organization-members">{group.members.map(id =>
+        <li key={id} className="member-pill"><span>{name(id)}</span>
+          {isOwner && id !== group.ownerId && <button type="button" className="pill-remove"
+            aria-label={'Remove ' + name(id)} disabled={removingId === id}
+            onClick={() => removeMember(id)}>×</button>}
+        </li>)}</ul>
+    </section>
+    <section className="organization-section">
+      <div className="organization-section-heading"><h3>Books</h3><span>{books.length}</span></div>
+      {books.length ? <ul className="book-links">{books.map(book => <li key={book.id}>
+        <Link to={'/book/' + book.id}>{book.title}</Link>
+      </li>)}</ul> : <p className="muted">No books to show here yet.</p>}
+    </section>
+    <AddMember group={group} />
+  </article>;
+}
+
+export function Organizations() {
+  const {workspace, refresh} = useWorkspace();
   const [visible, setVisible] = useState(false);
   const [title, setTitle] = useState('');
   const [members, setMembers] = useState([]);
@@ -68,30 +146,8 @@ export function Organizations() {
       <div><button disabled={busy}>Create organization</button></div>
     </form>}
     <div className="card-grid">
-      {workspace.organizations.map(group => {
-        const books = workspace.books.filter(book => book.organizationId === group.id);
-        return <article className="panel organization-card" key={group.id}>
-          <div className="organization-card-header">
-            <div><p className="eyebrow">Organization</p><h2>{group.name}</h2></div>
-            {group.ownerId !== workspace.user.id && <ConfirmAction itemName={group.name}
-              description="You will leave this organization. Books you own or contribute to will stay in your account."
-              endpoint={'/organizations/' + group.id + '/members/me'} method="DELETE"
-              label="Leave organization" heading="Leave this organization?" confirmLabel="Leave organization"
-              restoreMessage="You can be invited back by the organization owner." onDone={refresh} />}
-          </div>
-          <section className="organization-section">
-            <div className="organization-section-heading"><h3>Members</h3><span>{group.members.length}</span></div>
-            <ul className="organization-members">{group.members.map(id => <li key={id}>{name(id)}</li>)}</ul>
-          </section>
-          <section className="organization-section">
-            <div className="organization-section-heading"><h3>Books</h3><span>{books.length}</span></div>
-            {books.length ? <ul className="book-links">{books.map(book => <li key={book.id}>
-            <Link to={'/book/' + book.id}>{book.title}</Link>
-          </li>)}</ul> : <p className="muted">No books to show here yet.</p>}
-          </section>
-          <AddMember group={group} />
-        </article>;
-      })}
+      {workspace.organizations.map(group => <OrganizationCard key={group.id} group={group}
+        books={workspace.books.filter(book => book.organizationId === group.id)} />)}
     </div>
   </>;
 }
